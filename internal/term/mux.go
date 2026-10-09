@@ -1,12 +1,13 @@
 // mux.go — tmux, between the parent and the terminal.
 //
 // tmux is the one thing in this wire that both hides the terminal and holds
-// its escapes back, so the pixels rung needs two facts about it: that it is
-// there, and which terminal is behind it. That it is there is read out of
-// the environment. Which terminal is behind it is asked of tmux — read-only,
-// one exec, never a byte down the tty, because a hook writes to a tty it
-// cannot read a reply from and a probe that needs an answer is not available
-// on this path at all.
+// its escapes back, so three facts about it are wanted: that it is there,
+// how many of it there are, and which terminal is behind the last. The
+// picture reads the first two; the name is -doctor's. That it is there
+// is read out of the environment. The rest is asked of tmux — read-only,
+// one exec a level, never a byte down the tty, because a hook writes to a
+// tty it cannot read a reply from and a probe that needs an answer is not
+// available on this path at all.
 //
 // Measured 2026-09-06, tmux 3.7b on archbox, kitty 0.48.1 and ghostty
 // 1.3.1-arch2, in an attached pane:
@@ -16,7 +17,7 @@
 //     the terminal any more.
 //   - an attached pane's TIOCGWINSZ carries the real window's pixel size:
 //     kitty at 100x40 answered 1000x880 through tmux exactly as it did
-//     without it, so the cell size the pixels rung cuts to is unchanged. (A
+//     without it, so the cell size a picture is cut to is unchanged. (A
 //     detached session answers 1280x768 for 80x24, which is nobody's cell;
 //     the parent of a hook is an attached claude, so that answer is not on
 //     this path.)
@@ -32,26 +33,34 @@
 // What is read instead is tmux's own answer about the client attached to
 // this pane:
 //
-//	tmux -S <socket> display-message -p -t <pane> '#{client_termname}'
+//	tmux -S <socket> display-message -p -t <pane> '#{client_pid} #{client_termname}'
 //
 // which is that client's TERM — "xterm-kitty" from a kitty, "alacritty" from
-// an alacritty — so everything downstream reads one kind of name and nothing
-// downstream has to know a multiplexer exists. One exec per process, under
-// tmux only; Name is asked once by the run every door is built from, and the
-// name is carried in the run from there rather than asked again.
+// an alacritty — the same kind of name TERM is outside tmux. The pid is the
+// way out of a tmux inside a tmux: that client's TERM is the outer tmux's
+// own, and its environment names the outer server and pane, which are
+// asked the same question in turn. One exec per level, under tmux only;
+// Name is asked once by the run every door is built from, the name is
+// carried in the run from there, and the levels the walk found are what
+// Levels hands pixel.
 //
 // Where tmux will not answer — no client attached, no tmux on the PATH — the
-// answer is empty and TERM, tmux's own, stands. That names no terminal and
-// lands on the glyph rung, which is the safe direction: a wrong pixel rung
-// is tofu, a wrong glyph rung is still a drawing.
+// answer is empty and TERM, tmux's own, stands. That names no terminal,
+// and -doctor prints it as it is; nothing that draws reads the name.
 
 package term
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -156,15 +165,17 @@ const muxWaitDelay = muxTimeout / 4
 // stand a tmux up without one. Read-only: display-message -p prints a
 // format and changes nothing. What it says is bounded on the way in and
 // made printable on the way out: it is another program's stdout, and it
-// ends up on a reader's screen. Its stderr is nowhere, because the only
-// answer this has for a tmux that failed is the empty one.
+// ends up on a reader's screen. Its stderr is nowhere. A tmux that failed
+// says so in the error, and one that never answered says it ran out of
+// time; the walk keeps that one against the server (Unanswered), so that
+// nothing later in the same process waits on it a second time.
 //
 // The deadline is derived from the caller's, not from nothing: this is
 // another process on the far side of a socket, and a question asked on its
 // own clock is a question that can outlive the drawing it was asked for.
 // Two seconds is what tmux gets, and never more than what is left of the
 // process.
-var askTmux = func(ctx context.Context, socket string, args ...string) string {
+var askTmux = func(ctx context.Context, socket string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, muxTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "tmux",
@@ -173,19 +184,310 @@ var askTmux = func(ctx context.Context, socket string, args ...string) string {
 	var out capped
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
-		return ""
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("no answer in %v: %w", muxTimeout, ctx.Err())
+		}
+		return "", err
 	}
-	return Printable(strings.TrimSpace(out.String()))
+	return Printable(strings.TrimSpace(out.String())), nil
 }
 
-// behindTmux names the terminal a pane is really in: the TERM of the client
-// attached to it, as tmux reports it. Empty where there is no pane to ask
-// about, no socket to ask on, or no client attached — and then TERM, tmux's
-// own, is still the best answer there is.
+// Level is one tmux between claude and the terminal: the server, by its
+// socket, and the pane in it that whatever is inside — claude, or the
+// client of the tmux inside this one — is running in.
+type Level struct{ Socket, Pane string }
+
+// maxLevels bounds the walk outward. Two levels is the nesting anybody
+// runs; four is room for a reader who runs three, and the bound is what
+// keeps a client whose environment points back the way it came from
+// being walked for ever.
+const maxLevels = 4
+
+// walked is what the last walk found, for Levels to hand on. The walk is
+// made where the name is asked, once per run, because the question that
+// names the terminal is the same question that finds the next tmux out:
+// one exec per level answers both.
+var walked struct {
+	sync.Mutex
+	key string // the TMUX and TMUX_PANE the walk started from
+	found
+}
+
+// found is what one walk found: the levels, innermost first; the name the
+// last client gave; that client's pid, which is on the terminal's side of
+// every tmux; and the servers it asked and had no answer from, by socket.
+type found struct {
+	levels []Level
+	name   string
+	client int
+	mute   map[string]error
+}
+
+// muxKey is what a walk started from. Levels answers with the walk only
+// where it started from the environment this process still has.
+func muxKey() string { return env("TMUX") + "\x00" + env("TMUX_PANE") }
+
+// Levels is every tmux between claude and the terminal, innermost first,
+// as the walk behind Name found them. Nil where there is no tmux. Where
+// Name has not walked them, it is the one level the environment names,
+// with its pane as TMUX_PANE has it — which is what this answered before
+// there was a walk, and is never more than one level.
+func Levels() []Level {
+	if !Tmux() {
+		return nil
+	}
+	walked.Lock()
+	defer walked.Unlock()
+	if walked.key == muxKey() && len(walked.levels) > 0 {
+		return slices.Clone(walked.levels)
+	}
+	return []Level{{Socket: TmuxSocket(), Pane: TmuxPane()}}
+}
+
+// Unanswered is why the walk behind Name had no answer from the server on
+// this socket, or nil where it had one or did not ask. pixel reads it
+// before it asks the same server about passthrough: against a tmux that
+// has stopped answering, the walk's question has already spent two
+// seconds of the hook's ten, and a second question was two more, before
+// any layout (measured, a law on a tmux that never exits: the first fence
+// done at 4.0 s).
+func Unanswered(socket string) error {
+	walked.Lock()
+	defer walked.Unlock()
+	if walked.key != muxKey() {
+		return nil
+	}
+	return walked.mute[socket]
+}
+
+// behindTmux names the terminal a pane is really in, walking outward one
+// tmux at a time: the client attached to this pane is asked for its pid
+// and its TERM, and where that client is itself inside a tmux the next
+// tmux out is asked the same about the pane the client runs in. The name
+// is the TERM of the last client that answered, which is the terminal
+// where the walk reached one and tmux-256color where it stopped inside a
+// tmux, which names no terminal.
+//
+// Measured 2026-10-08, tmux 3.7c, kitty 0.48.2: kitty -> tmux -> tmux ->
+// shell, the inner tmux's client answers tmux-256color, the outer's
+// xterm-kitty, and a picture wrapped once per level draws.
+//
+// Empty where there is no socket to ask on, no pane to ask about, or no
+// client attached — and then TERM, tmux's own, is still the best answer
+// there is.
 func behindTmux(ctx context.Context) string {
-	sock, pane := TmuxSocket(), TmuxPane()
-	if sock == "" || pane == "" {
+	key := muxKey()
+	f := walk(ctx)
+	walked.Lock()
+	walked.key, walked.found = key, f
+	walked.Unlock()
+	return f.name
+}
+
+// walk is the climb behindTmux makes. A server that gives no answer at
+// all ends it.
+//
+// A pane nobody named is found by its tty. TMUX_PANE is set in every pane
+// tmux owns, but a shell that inherited TMUX and not it — a tmux run from
+// a script, a login shell started by hand inside one — leaves the pane
+// unknown, and the tty claude is on names it exactly: one pane owns one
+// pty. A pane found by neither is a level with no pane, which pixel reads
+// as a closed wire.
+//
+// The levels outside are found by the client's tty and nothing else. The
+// server is the one the client was started inside (outerOf); the pane is
+// the one on that server whose tty the client is on. An environment can
+// carry a TMUX that is not in the way — a terminal started from a tmux
+// pane hands its own shell that pane's TMUX — and the tty is what says the
+// client is really inside it. A server with no pane on the client's tty is
+// no level, and the client's TERM stands as the terminal's.
+func walk(ctx context.Context) found {
+	lv := Level{Socket: TmuxSocket(), Pane: TmuxPane()}
+	if lv.Socket == "" {
+		return found{}
+	}
+	if lv.Pane == "" {
+		lv.Pane = paneOn(ctx, lv.Socket, claudeTTY())
+	}
+	f := found{levels: []Level{lv}}
+	seen := map[string]bool{lv.Socket: true}
+	for lv.Pane != "" {
+		pid, n, err := clientOf(ctx, lv)
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			f.mute = map[string]error{lv.Socket: err}
+		}
+		if err != nil {
+			break
+		}
+		if n != "" {
+			f.name = n
+		}
+		if pid > 0 {
+			f.client = pid
+		}
+		if pid <= 0 || len(f.levels) == maxLevels {
+			break
+		}
+		sock := outerOf(pid)
+		if sock == "" || seen[sock] {
+			break
+		}
+		seen[sock] = true
+		lv = Level{Socket: sock, Pane: paneOn(ctx, sock, ttyName(clientTTY(pid)))}
+		if lv.Pane == "" {
+			break
+		}
+		f.levels = append(f.levels, lv)
+	}
+	return f
+}
+
+// maxHops bounds the climb from a client to the shell that carries its
+// TMUX: the client, the shell it was typed into, and a wrapper or two.
+const maxHops = 8
+
+// outerOf is the socket of the tmux a client runs inside, found by
+// climbing from the client to its parents: the first that is a tmux server
+// is the server, by the socket it listens on, and the first whose
+// environment carries a TMUX names it there.
+//
+// Both, because neither is always there. The client's own TMUX is usually
+// gone: tmux refuses to start inside a tmux until TMUX is unset, so a
+// nested client is started as `TMUX= tmux` or after `unset TMUX`. The
+// shell above it still has it, because /proc shows a process's
+// environment as it was at exec and an unset does not reach that — but a
+// client the shell exec'd has no shell above it, and its parent is the
+// server itself. Measured 2026-10-08, tmux 3.7c: `unset TMUX; exec tmux
+// -L in attach` in a pane of server out left the client with no TMUX and
+// a parent whose comm is "tmux: server" and which listens on out's socket.
+func outerOf(pid int) string {
+	for hop := 0; hop < maxHops && pid > 1; hop++ {
+		if procComm(pid) == "tmux: server" {
+			return listening(pid)
+		}
+		env, ok := procEnv(pid)
+		if !ok {
+			return ""
+		}
+		if v := env["TMUX"]; v != "" {
+			s, _, _ := strings.Cut(v, ",")
+			return s
+		}
+		pid = procParent(pid)
+	}
+	return ""
+}
+
+// clientOf is the client attached to a pane, as tmux reports it: its pid,
+// and its TERM. One question for both, so a walk that ends at the first
+// level costs what naming the terminal always cost. Zero and empty where
+// no client is attached — tmux then prints the separator alone. The error
+// is a tmux that did not answer at all.
+func clientOf(ctx context.Context, lv Level) (int, string, error) {
+	out, err := askTmux(ctx, lv.Socket, "display-message", "-p", "-t", lv.Pane, "#{client_pid} #{client_termname}")
+	if err != nil {
+		return 0, "", err
+	}
+	p, n, ok := strings.Cut(out, " ")
+	if !ok {
+		return 0, "", nil
+	}
+	pid, err := strconv.Atoi(p)
+	if err != nil || pid <= 0 {
+		return 0, strings.TrimSpace(n), nil
+	}
+	return pid, strings.TrimSpace(n), nil
+}
+
+// ttyPath is a tty's name as tmux spells it in pane_tty: /dev/pts/7, or
+// /dev/ttys003 on macOS. Anything else is refused rather than put into a
+// format, because a comma or a brace in it would be tmux syntax and not a
+// name.
+var ttyPath = regexp.MustCompile(`^/dev/[A-Za-z0-9/]+$`)
+
+// paneOn is the pane on this server whose tty is tty, or empty. The filter
+// is tmux's own (list-panes -f, tmux 3.2 and later), so the answer is one
+// pane id and not a list to be read back through a bound made for one.
+// Measured on tmux 3.7c: `list-panes -a -f '#{==:#{pane_tty},/dev/pts/22}'
+// -F '#{pane_id}'` answers %0 for the pane on that pty and nothing for a
+// pty no pane owns. An older tmux refuses the flag and the pane stays
+// unknown, which is where it was before this asked.
+func paneOn(ctx context.Context, socket, tty string) string {
+	if !ttyPath.MatchString(tty) {
 		return ""
 	}
-	return askTmux(ctx, sock, "display-message", "-p", "-t", pane, "#{client_termname}")
+	id, _ := askTmux(ctx, socket, "list-panes", "-a", "-f", "#{==:#{pane_tty},"+tty+"}", "-F", "#{pane_id}")
+	if !paneID.MatchString(id) {
+		return ""
+	}
+	return id
 }
+
+// paneID is one pane's id. Two panes on one pty would come back run
+// together, and that is no pane to write to.
+var paneID = regexp.MustCompile(`^%[0-9]+$`)
+
+// ttyName is where a /proc fd link points: the device itself. A path that
+// is not a link is already the device's name, which is what macOS's
+// parentTTY gives.
+func ttyName(p string) string {
+	if l, err := os.Readlink(p); err == nil {
+		return l
+	}
+	return p
+}
+
+// claudeTTY is the tty claude is on, by name: what its stdin links to. A
+// variable so a law can put claude on a pty of its choosing.
+var claudeTTY = func() string { return ttyName(parentTTY()) }
+
+// procEnv is a process's environment as it was at exec: /proc on Linux,
+// the kernel's argument area on macOS. A variable so a law can stand a
+// client up. False where it cannot be read — another user's process, one
+// gone — and the walk stops there, at the levels it has.
+var procEnv = procEnvOf
+
+// procParent is a process's parent, zero where it cannot be read. A
+// variable for the same laws.
+var procParent = procParentOf
+
+// procComm is a process's command name, which a tmux server sets to
+// "tmux: server". A variable for the same laws.
+var procComm = procCommOf
+
+// listening is the path of the unix socket a process listens on: the
+// inodes of the sockets among its descriptors, matched in /proc/net/unix
+// against the one entry that accepts connections (flags 00010000). That is
+// the socket a tmux server is reached by. Empty where there is none, or it
+// cannot be read.
+var listening = func(pid int) string {
+	dir := "/proc/" + strconv.Itoa(pid) + "/fd"
+	fds, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	inodes := map[string]bool{}
+	for _, fd := range fds {
+		l, _ := os.Readlink(dir + "/" + fd.Name())
+		if n, ok := strings.CutPrefix(l, "socket:["); ok {
+			inodes[strings.TrimSuffix(n, "]")] = true
+		}
+	}
+	b, err := os.ReadFile("/proc/net/unix")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		// Num RefCount Protocol Flags Type St Inode Path
+		f := strings.Fields(line)
+		if len(f) >= 8 && f[3] == "00010000" && inodes[f[6]] {
+			return strings.Join(f[7:], " ")
+		}
+	}
+	return ""
+}
+
+// clientTTY is the path whose link names a client's tty: the tmux client
+// is on the pane's pty, so its stdin is that pane's tty. A variable for
+// the same law.
+var clientTTY = func(pid int) string { return "/proc/" + strconv.Itoa(pid) + "/fd/0" }

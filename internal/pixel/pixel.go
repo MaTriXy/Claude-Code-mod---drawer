@@ -1,20 +1,24 @@
-// pixel.go — the same drawing, in real pixels, where the terminal can.
+// pixel.go — the drawing, in real pixels.
 //
-// The cells rung is the other one: it needs nothing but this binary and
-// draws in any terminal that can show a `┌`. This is the ceiling, and it
-// is optional in the strongest sense — every stage fails
-// open to the glyph drawing, so a terminal that does not draw the
-// placeholder cells, a graph too big for the block it was given, or a
-// deadline already spent all end in the picture that was already there. No
-// error from here reaches the screen.
+// This is the drawing a graph gets wherever a picture reaches the screen.
+// What can fail here fails with an error written to be read, and the
+// caller puts it in a notice over the source: a deadline already spent, a
+// source graphviz will not read, a block too narrow to be a picture of
+// anything. A graph too big for its block is not one of those: it is drawn
+// smaller, and a terminal that names no cell size gets a picture cut for
+// an assumed one; cut.go says why both are still the whole picture.
 //
 // One thing has to be true, and it is about the terminal alone: it has to
 // draw kitty's Unicode placeholders — kitty or ghostty — because those
 // cells are the one way an image can live in cells and therefore scroll,
-// wrap and copy exactly like text. Nothing else is asked of the box. The
-// wasm writes the layout as json, which is xdot — every polygon, bezier,
-// ellipse and text anchor graphviz would have painted — and paint.go
-// paints it, in this process, in type this binary carries.
+// wrap and copy exactly like text. Nothing asks the terminal's name for
+// it: drawer is for those two. Measured on the rig 2026-09-06, wezterm,
+// konsole and alacritty each printed 576 tofu boxes where a picture was.
+//
+// Nothing else is asked of the box. The wasm writes the layout as json,
+// which is xdot — every polygon, bezier, ellipse and text anchor graphviz
+// would have painted — and paint.go paints it, in this process, in type
+// this binary carries.
 //
 // graphviz's own PNG backend is still not the answer, and the reason is
 // not the dependency: measured, goccy/go-graphviz's renderer silently
@@ -37,27 +41,6 @@ import (
 	"github.com/sureffi/drawer/internal/layout"
 	"github.com/sureffi/drawer/internal/theme"
 )
-
-// ---------- capability ----------
-
-// Placeholders says whether a terminal draws kitty's Unicode placeholder
-// cells, which are the one way a picture can live in cells and therefore
-// scroll, wrap and copy exactly like text. kitty invented them; ghostty
-// implements them, measured on the rig 2026-09-06 — streaming, complete and
-// scrolled all hold, inside tmux and out, aligned to the same rows kitty
-// puts them on. Nobody else measured that night drew them: wezterm,
-// konsole and alacritty each printed 576 tofu boxes where the picture was,
-// so this is a gate and not a hint. A terminal not named here gets glyphs,
-// which every font carries.
-//
-// The name is the terminal's, resolved: term.Name answers with the terminal
-// behind tmux rather than tmux's own TERM, so this predicate never has to
-// know a multiplexer exists. It is handed in rather than read here, because
-// under tmux reading it is a fork and a socket round-trip: the run asks
-// once and every predicate below it reads that one answer.
-func Placeholders(name string) bool {
-	return strings.Contains(name, "kitty") || strings.Contains(name, "ghostty")
-}
 
 // ---------- the drawing, themed ----------
 

@@ -1,7 +1,7 @@
 // grid.go — the terminal's cell grid: what a row of text costs in cells,
 // and the ceiling a drawing draws inside.
 //
-// The floor every rung stands on. A box width, a label's length and the
+// The floor every drawing stands on. A box width, a label's length and the
 // offset that centres one inside the other all have to agree, and they
 // agree by being the same measurement; a row carrying colour has to lose
 // its escapes before it can be measured at all. Nothing here knows what a
@@ -51,9 +51,11 @@ func TrimBlank(rows []string) []string {
 	return rows[lo:hi]
 }
 
-// MaxRows bounds a drawing's height. Rows scroll, so there is no ceiling
-// from the window — but a 40-node chain flipped top-down is 250 rows of
-// wall, and past this a reader is better served by the source.
+// MaxRows bounds a box drawing's height. Rows scroll, so there is no
+// ceiling from the window — but a 40-node chain flipped top-down is 250
+// rows of wall, and past this a reader is better served by the source. A
+// picture has a ceiling of its own, pixel.MaxRows, and past it is drawn
+// smaller rather than not at all.
 const MaxRows = 120
 
 // MaxCombBytes bounds the combining marks a cell keeps: decoration is lost

@@ -13,12 +13,10 @@ package notice
 import (
 	"context"
 	"errors"
-	"fmt"
+	"regexp"
 	"strings"
 
-	"github.com/goccy/go-graphviz/cgraph"
 	"github.com/sureffi/drawer/internal/grid"
-	"github.com/sureffi/drawer/internal/layout"
 )
 
 // noticeChrome is the border and padding a notice spends on itself.
@@ -88,59 +86,42 @@ func wrapWords(s string, width int) []string {
 	return out
 }
 
-// Reason works out why a source did not become a drawing in the space it
-// was given, and says it in terms the reader can act on. Width is the
-// only lever they have — rows are bounded by the window and the ladder
-// already spent them — so where widening would work, the notice names the
-// column count that does it rather than the row count that failed.
+// Reason says why a fence is not a picture, from the error that stopped
+// it, in terms the reader can act on. Nothing is laid out again to find
+// out: the error is what failed, and the drawing that failed is the one it
+// is about.
 //
-// Asked only on the failing path: it lays the graph out again to find out.
-func Reason(ctx context.Context, src string, width, region int) string {
-	l, err := layout.DOT(ctx, src, "")
-	if err != nil {
-		// A door that refused on the deadline has read nothing and has
-		// nothing to say about the source. Reporting it as graphviz could
-		// not read this sends a reader hunting a typo in a fence that is
-		// fine, when what happened is that the process ran out of time.
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return "the layout ran out of time"
-		}
-		return "graphviz could not read this: " + firstLine(err.Error())
+// A deadline is said as one. A door that refused on the deadline has read
+// nothing and has nothing to say about the source, and reporting it as
+// graphviz could not read this sends a reader hunting a typo in a fence
+// that is fine.
+//
+// graphviz's own words for a syntax error carry a line number, and it is
+// not the fence's: the parser counts on from what the process read
+// before. Measured on go-graphviz v0.2.10, a dangling edge whose brace
+// closes on line 3 is "syntax error in line 3 near '}'" read first and
+// "in line 4" read after a graph that laid out; a hook asks graphviz about
+// a fence line by line as it streams, so the number moved with where the
+// deltas fell. It is dropped and the rest of the sentence kept.
+//
+// Anything else is the error's own first line: the errors a picture fails
+// with are written to be read (pixel.Cut, drawPixels).
+func Reason(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return "the layout ran out of time"
 	}
-	if l == nil {
+	s := firstLine(err.Error())
+	switch {
+	case strings.HasPrefix(s, "syntax error"):
+		return "graphviz could not read this: " + lineNumber.ReplaceAllString(s, "")
+	case s == "no graph in source":
 		return "no graph in this fence"
 	}
-	lw, lh := layout.Footprint(l) // as written, usually left-right
-	if lw <= 0 || lh <= 0 {
-		return "nothing to draw"
-	}
-	th := 0
-	if td, err := layout.DOT(ctx, src, cgraph.TBRank); err == nil && td != nil {
-		if tw, h := layout.Footprint(td); tw > 0 && tw <= width {
-			th = h
-		}
-	}
-	switch {
-	case lw <= width && lh <= region:
-		// graphviz's footprint fits and the drawing still did not come out.
-		// The rung sizes its own boxes and its own gaps and fails for its
-		// own reasons — every lane short at every rung of the ladder, both
-		// ways up — and graphviz's inches know nothing about that. Naming a
-		// width the reader already has is worse than saying plainly what
-		// happened. Width is still the only lever, so the notice names the
-		// one the reader has rather than inventing a smaller one that
-		// would not help.
-		return fmt.Sprintf("will not come out whole in %d columns; a wider window may", width)
-	case lh <= region && lw > width:
-		return fmt.Sprintf("needs %d columns, this window has %d", lw, width)
-	case th > 0 && lh <= region:
-		return fmt.Sprintf("%d rows top-down; %d columns would draw it sideways in %d",
-			th, lw, lh)
-	case th > 0:
-		return fmt.Sprintf("needs %d rows, this region has %d", th, region)
-	}
-	return fmt.Sprintf("needs %d by %d, this region is %d by %d", lw, lh, width, region)
+	return s
 }
+
+// lineNumber is graphviz's "in line N", which is not the fence's line.
+var lineNumber = regexp.MustCompile(` in line [0-9]+`)
 
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {

@@ -1,5 +1,5 @@
 // element_test.go — laws for the element door: the drawing a render hook
-// is handed, and the rung it is drawn on.
+// is handed, and the form the place gives it.
 
 package drawer
 
@@ -10,14 +10,16 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/sureffi/drawer/internal/grid"
+	"github.com/sureffi/drawer/internal/pixel"
 	"github.com/sureffi/drawer/internal/term"
 )
 
-// The cells rung's wire writes four escapes and a render hook draws none:
+// Box drawing's wire writes four escapes and a render hook draws none:
 // every one of them comes back as a style on a run, a run of air goes to
 // its neighbour, and an escape the wire never writes is passed over rather
 // than printed.
@@ -40,16 +42,18 @@ func TestSpansReadTheEscapesTheWireWrites(t *testing.T) {
 	}
 }
 
-// The element is the display hook's drawing, not another one: row for row
-// the same text, with the escapes read into styles.
-func TestTheElementIsTheDisplayHooksDrawing(t *testing.T) {
-	r := run{rung: rungCells, theme: &inForce{}}
+// Behind the wall the element is the display hook's box drawing, not
+// another one: row for row the same text, with the escapes read into
+// styles.
+func TestTheWallsElementIsTheDisplayHooksDrawing(t *testing.T) {
+	r := run{at: place{tty: true, mosh: true}, theme: &inForce{}}
 	src := "digraph { rankdir=LR; parse -> check [color=\"#f7768e\"]; check -> emit }"
 	el := r.element(t.Context(), src, 90)
 	if el.Kind != "text" || el.Notice {
 		t.Fatalf("a graph that fits came back as %q (notice %v)", el.Kind, el.Notice)
 	}
-	rows, _ := drawRows(t.Context(), src, 90)
+	hook := r.drawBlock(t.Context(), src, 90)
+	rows := hook[1 : len(hook)-1]
 	if len(el.Lines) != len(rows) {
 		t.Fatalf("%d lines for %d rows", len(el.Lines), len(rows))
 	}
@@ -69,94 +73,107 @@ func TestTheElementIsTheDisplayHooksDrawing(t *testing.T) {
 	}
 }
 
-// A fence that will not fit is a notice over its source here too, and it
-// says it is one: a reply cut off mid-fence gets its source back rather
-// than a reason, and only the hook can tell which rows those are.
+// A picture that fails is a notice over its source here too, and it says
+// it is one: a reply cut off mid-fence gets its source back rather than a
+// reason, and only the hook can tell which rows those are. Behind the
+// wall, a graph box drawing cannot hold is the same. Every row is an
+// array, the empty one too: the module maps over every row it is handed,
+// and a notice always carries the blank row between the reason and the
+// source.
 func TestAnElementNoticeSaysItIsOne(t *testing.T) {
-	r := run{rung: rungCells, theme: &inForce{}}
-	src := "digraph { rankdir=LR; alpha -> \"a label far wider than thirty columns of window\" }"
-	el := r.element(t.Context(), src, 30)
-	if el.Kind != "text" || !el.Notice {
-		t.Fatalf("a graph too wide came back as %q (notice %v)", el.Kind, el.Notice)
-	}
-	var all strings.Builder
-	for _, line := range el.Lines {
-		for _, s := range line {
-			all.WriteString(s.Text)
+	t.Setenv("HOME", t.TempDir())
+	for _, c := range []struct {
+		name, src string
+		at        place
+	}{
+		{"a typo, where a picture goes", "digraph {\n  alpha -> \n}", place{tty: true}},
+		{"too wide for box drawing, behind the wall", "digraph { rankdir=LR; alpha -> \"a label far wider than thirty columns of window\" }", place{tty: true, tmux: true}},
+	} {
+		el := (run{at: c.at, theme: &inForce{}}).element(t.Context(), c.src, 30)
+		if el.Kind != "text" || !el.Notice {
+			t.Fatalf("%s: came back as %q (notice %v)", c.name, el.Kind, el.Notice)
 		}
-		all.WriteByte('\n')
-	}
-	if !strings.Contains(all.String(), "no diagram") || !strings.Contains(all.String(), "alpha ->") {
-		t.Fatalf("notice without its source, or source without its notice:\n%s", all.String())
-	}
-}
-
-// Every row is an array, the empty one too: the module maps over every
-// row it is handed, and a notice always carries the blank row between the
-// reason and the source.
-func TestAnElementHasNoNullRow(t *testing.T) {
-	r := run{rung: rungCells, theme: &inForce{}}
-	src := "digraph { rankdir=LR; alpha -> \"a label far wider than thirty columns of window\" }"
-	el := r.element(t.Context(), src, 30)
-	if !el.Notice {
-		t.Fatalf("a graph too wide came back as %q, not a notice", el.Kind)
-	}
-	b, err := json.Marshal(el)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains(b, []byte("null")) {
-		t.Fatalf("a notice's JSON carries a null: %s", b)
+		var all strings.Builder
+		for _, line := range el.Lines {
+			for _, s := range line {
+				all.WriteString(s.Text)
+			}
+			all.WriteByte('\n')
+		}
+		if !strings.Contains(all.String(), "no diagram") || !strings.Contains(all.String(), "alpha ->") {
+			t.Fatalf("%s: notice without its source, or source without its notice:\n%s", c.name, all.String())
+		}
+		b, err := json.Marshal(el)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(b, []byte("null")) {
+			t.Fatalf("%s: a notice's JSON carries a null: %s", c.name, b)
+		}
 	}
 }
 
 // An indented fence is drawn as the display hook draws it: at the body's
-// width less the indent, which is a different drawing from the one the
-// same fence gets at the margin.
+// width less the indent, which is a different cut from the one the same
+// fence gets at the margin.
 func TestAnIndentedFencesElementIsTheDisplayHooksDrawing(t *testing.T) {
-	clearImageEnv(t)
+	outsideTmux(t)
 	t.Setenv("TERM", "xterm-256color")
-	src := "digraph { rankdir=LR; alpha -> bravo -> charlie -> delta -> echo }"
+	standAt(t, place{tty: true})
+	// Laid out top-down, about sixty columns wide: whole at the margin,
+	// squeezed into the forty-four the indent leaves.
+	src := `digraph { rankdir=LR; node [label="a label of some fifty-five characters, give or take"]; a -> b -> c }`
 	const cols, indent = 80, 30
-	el := elementThroughMain(t, src, "-render", "cells", "-element", "-cols", "80", "-indent", "30")
-	r := run{rung: rungCells, theme: &inForce{}}
+	r, _ := pictureAt(t)
+	el := elementThroughMain(t, src, "-element", "-cols", "80", "-indent", "30")
+	if el.Kind != "image" {
+		t.Fatalf("a window came back as %q", el.Kind)
+	}
+	_, r.geom, _ = term.Size() // the door probed the window; the hook reads the same one
 	hook := r.drawBlock(t.Context(), src, hookWidth(cols)-indent)
 	margin := r.drawBlock(t.Context(), src, hookWidth(cols))
 	if hook == nil || slices.Equal(hook, margin) {
 		t.Fatalf("the fence draws the same at the margin and indented %d; the law reads nothing", indent)
 	}
 	rows := hook[1 : len(hook)-1]
-	if len(el.Lines) != len(rows) {
-		t.Fatalf("%d lines for the hook's %d rows", len(el.Lines), len(rows))
-	}
-	for i, line := range el.Lines {
-		var b strings.Builder
-		for _, s := range line {
-			b.WriteString(s.Text)
-		}
-		if want := grid.StripSGR(rows[i]); b.String() != want {
-			t.Errorf("line %d is %q, the hook's row is %q", i, b.String(), want)
-		}
+	if got := strings.Count(grid.StripSGR(rows[0]), string(pixel.PlaceholderRune)); el.Columns != got || el.Rows != len(rows) {
+		t.Errorf("the element is %dx%d cells, the hook's picture %dx%d", el.Columns, el.Rows, got, len(rows))
 	}
 }
 
-// A drawing the deadline overtakes is none, answered at the deadline: a
-// layout under way does not stop for a context, so the door does not wait
-// for it.
-func TestALateDrawingIsNone(t *testing.T) {
+// A drawing the deadline overtakes is answered at the deadline: a layout
+// under way does not stop for a context, so the door does not wait for
+// it. The answer is late's, and the door's late is the notice that says
+// the layout ran out of time, over the source, as the display hook says
+// it: a fence on a module's screen is not bare source where the live turn
+// says why.
+func TestALateDrawingIsANotice(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	release := make(chan struct{})
 	defer close(release)
+	late := func() element { return element{Kind: "late"} }
 	el := answerBy(ctx, func() element {
 		<-release
 		return element{Kind: "text"}
-	})
-	if el.Kind != "none" {
+	}, late)
+	if el.Kind != "late" {
 		t.Errorf("a drawing past its deadline came back as %q", el.Kind)
 	}
-	if el := answerBy(t.Context(), func() element { return element{Kind: "text"} }); el.Kind != "text" {
+	if el := answerBy(t.Context(), func() element { return element{Kind: "text"} }, late); el.Kind != "text" {
 		t.Errorf("a drawing inside its deadline came back as %q", el.Kind)
+	}
+
+	el = outOfTime("digraph { a -> b }", 80)
+	var said strings.Builder
+	for _, line := range el.Lines {
+		for _, s := range line {
+			said.WriteString(s.Text)
+		}
+		said.WriteString("\n")
+	}
+	if el.Kind != "text" || !el.Notice || !strings.Contains(said.String(), "the layout ran out of time") || !strings.HasSuffix(said.String(), "digraph { a -> b }\n") {
+		t.Errorf("the door's answer at the deadline is not the notice over the source: %q, notice %v:\n%s", el.Kind, el.Notice, said.String())
 	}
 }
 
@@ -184,73 +201,75 @@ func elementThroughMain(t *testing.T, src string, args ...string) element {
 	return el
 }
 
-// clearImageEnv stands a test outside every place Claude Code refuses a
-// picture, whatever the shell running the suite is standing in.
-func clearImageEnv(t *testing.T) {
-	for _, k := range []string{"CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "CLAUDE_CODE_SESSION_KIND", "TMUX", "STY"} {
-		t.Setenv(k, "")
-	}
+// outsideTmux stands a law that goes through Main outside every tmux,
+// whatever the shell running the suite stands in: a run built under a
+// live tmux asks that tmux which terminal is behind its pane.
+func outsideTmux(t *testing.T) {
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
 }
 
-// Claude Code's rule, as its 2.1.283 binary has it: forced, always; a
-// background session, tmux or screen, never; elsewhere the terminals that
-// draw placeholder images. An Image it refuses is one dim line of alt, so
-// the rule is followed exactly, or the graph is lost.
-func TestImagesDrawWhereClaudeCodeDrawsThem(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		env  map[string]string
-		term string
-		want bool
-	}{
-		{"kitty", nil, "xterm-kitty", true},
-		{"ghostty", nil, "xterm-ghostty", true},
-		{"anything else", nil, "xterm-256color", false},
-		{"kitty under tmux", map[string]string{"TMUX": "/tmp/tmux-1000/default,1,0"}, "xterm-kitty", false},
-		{"kitty under screen", map[string]string{"STY": "1.pts-0.host"}, "xterm-kitty", false},
-		{"a background session", map[string]string{"CLAUDE_CODE_SESSION_KIND": "bg"}, "xterm-kitty", false},
-		{"forced, under tmux", map[string]string{"CLAUDE_CODE_FORCE_TERMINAL_IMAGES": "1", "TMUX": "x"}, "tmux-256color", true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			clearImageEnv(t)
-			for k, v := range c.env {
-				t.Setenv(k, v)
-			}
-			if got := imagesDraw(c.term); got != c.want {
-				t.Errorf("imagesDraw(%q) is %v, want %v", c.term, got, c.want)
-			}
-		})
-	}
-}
-
-// The element's rung is the display hook's, with Claude Code deciding
-// whether a picture goes out at all: glyphs where it would not draw one,
-// whatever was asked for, and glyphs where the cell's size is unknown and
-// nothing asked for pixels.
-func TestTheElementRungFollowsClaudeCode(t *testing.T) {
-	clearImageEnv(t)
-	geom := term.Geom{CellW: 10, CellH: 21}
+// The element's form is Claude Code's rule for an Image, less the door a
+// forced tmux opens: an Image it refuses is one dim line of alt, and one it
+// writes bare into tmux is a blank box and bytes in tmux's status line.
+// tmux, screen and mosh forced or not, a background job nobody forced, and
+// a forced one with a viewer behind any of those are glyphs. Everything
+// else is a picture, whatever the terminal is called and whether or not it
+// named a cell size.
+func TestTheElementFormIsClaudeCodesImageRule(t *testing.T) {
 	for _, c := range []struct {
 		name  string
-		want  rung
-		term  string
-		geom  term.Geom
-		draws rung
+		at    place
+		draws form
 	}{
-		{"kitty and a cell size", rungAuto, "xterm-kitty", geom, rungPixels},
-		{"kitty, no cell size", rungAuto, "xterm-kitty", term.Geom{}, rungCells},
-		{"cells asked for", rungCells, "xterm-kitty", geom, rungCells},
-		{"pixels asked for where none draw", rungPixels, "xterm-256color", geom, rungCells},
-		{"pixels asked for in kitty", rungPixels, "xterm-kitty", term.Geom{}, rungPixels},
+		{"a window", place{tty: true}, formPicture},
+		{"a window, forced", place{tty: true, forced: true}, formPicture},
+		{"stdout not the terminal", place{}, formPicture},
+		{"tmux", place{tty: true, tmux: true}, formGlyphs},
+		{"tmux, forced", place{tty: true, tmux: true, forced: true}, formGlyphs},
+		{"screen", place{tty: true, screen: true}, formGlyphs},
+		{"screen, forced", place{tty: true, screen: true, forced: true}, formGlyphs},
+		{"a background job", place{tty: true, bg: true}, formGlyphs},
+		{"a background job, forced", place{tty: true, bg: true, forced: true}, formPicture},
+		{"a background job in tmux, forced", place{tty: true, tmux: true, bg: true, forced: true}, formGlyphs},
+		{"mosh", place{tty: true, mosh: true}, formGlyphs},
+		{"mosh, forced", place{tty: true, mosh: true, forced: true}, formGlyphs},
+		{"a forced job nobody watches", place{tty: true, bg: true, forced: true, watch: term.ViewNobody}, formPicture},
+		{"a forced job watched from a window", place{tty: true, bg: true, forced: true, watch: term.ViewDirect}, formPicture},
+		{"a forced job watched from behind tmux", place{tty: true, bg: true, forced: true, watch: term.ViewBehind}, formGlyphs},
+		{"a job watched from a window", place{tty: true, bg: true, watch: term.ViewDirect}, formGlyphs},
 	} {
-		r := run{rung: c.want, term: c.term, geom: c.geom}
-		if got := r.elementRung(); got != c.draws {
-			t.Errorf("%s: draws in %s, want %s", c.name, got, c.draws)
+		if got := elementForm(c.at); got != c.draws {
+			t.Errorf("%s: draws %s, want %s", c.name, got, c.draws)
 		}
 	}
-	t.Setenv("TMUX", "x")
-	if got := (run{term: "xterm-kitty", geom: geom}).elementRung(); got != rungCells {
-		t.Errorf("kitty under tmux draws in %s; Claude Code draws no picture there", got)
+}
+
+// Every place the hook leaves a fence for the module, the module draws it
+// as a picture unless tmux or a viewer behind tmux, screen or mosh stands
+// in the way, and there as the glyphs: the forced job is the one place the
+// two rules meet. Where screen or mosh carries claude itself, the hook
+// draws the glyphs and leaves nothing.
+func TestWhatTheHookLeavesTheModuleDraws(t *testing.T) {
+	views := []term.View{term.ViewUnknown, term.ViewNobody, term.ViewDirect, term.ViewBehind}
+	for bits := 0; bits < 1<<6; bits++ {
+		for _, watch := range views {
+			at := place{tty: bits&1 != 0, tmux: bits&2 != 0, screen: bits&4 != 0, mosh: bits&8 != 0,
+				bg: bits&16 != 0, forced: bits&32 != 0, watch: watch}
+			if hookForm(at) != formModule {
+				continue
+			}
+			if at.screen || at.mosh {
+				t.Errorf("%+v: the hook leaves the fence where no picture can go", at)
+			}
+			want := formPicture
+			if at.tmux || watch == term.ViewBehind {
+				want = formGlyphs
+			}
+			if got := elementForm(at); got != want {
+				t.Errorf("%+v: the hook leaves the fence and the module draws %s, want %s", at, got, want)
+			}
+		}
 	}
 }
 
@@ -258,12 +277,11 @@ func TestTheElementRungFollowsClaudeCode(t *testing.T) {
 // inside its 255 cells each way, and an alt that is one line.
 func TestAnImageElementIsOneClaudeCodeTakes(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	clearImageEnv(t)
-	r := run{rung: rungAuto, term: "xterm-kitty", geom: term.Geom{CellW: 10, CellH: 21}, theme: &inForce{}}
+	r := run{geom: term.Geom{CellW: 10, CellH: 21}, theme: &inForce{}}
 	src := "digraph {\n  rankdir=LR;\n  wire -> grid -> paint\n}"
 	el := r.element(t.Context(), src, 300)
 	if el.Kind != "image" {
-		t.Fatalf("kitty with a cell size came back as %q", el.Kind)
+		t.Fatalf("a window with a cell size came back as %q", el.Kind)
 	}
 	png, err := base64.StdEncoding.DecodeString(el.PNG)
 	if err != nil || !bytes.HasPrefix(png, []byte("\x89PNG\r\n\x1a\n")) || len(png) > imageMaxBytes {
@@ -274,6 +292,54 @@ func TestAnImageElementIsOneClaudeCodeTakes(t *testing.T) {
 	}
 	if el.Alt != "digraph { rankdir=LR; wire -> grid -> paint }" {
 		t.Errorf("alt is %q", el.Alt)
+	}
+
+	// A 61-node chain cut for the assumed cell by rows alone was 9x234
+	// cells and 81x4666 px, an Image Claude Code refused, and with it the
+	// whole message's tree (measured, claude plugin test, 2.1.293).
+	var chain strings.Builder
+	chain.WriteString("digraph { rankdir=TB; ")
+	for i := 1; i < 61; i++ {
+		chain.WriteString("n" + strconv.Itoa(i-1) + " -> n" + strconv.Itoa(i) + "; ")
+	}
+	chain.WriteString("}")
+	el = (run{theme: &inForce{}}).element(t.Context(), chain.String(), 94)
+	if el.Kind != "image" {
+		t.Fatalf("a 61-node chain came back as %q", el.Kind)
+	}
+	png, err = base64.StdEncoding.DecodeString(el.PNG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, h, err := pngSize(png); err != nil || w > imageMaxSide || h > imageMaxSide {
+		t.Errorf("a 61-node chain is a %dx%d px picture (%v); Claude Code takes 1 to %d a side", w, h, err, imageMaxSide)
+	}
+}
+
+// A terminal that names no cell size still gets a picture: it is cut for
+// pixel.AssumedCell, and Claude Code fits it into its box whatever cell it
+// was painted for. The same fence under tmux is glyphs, forced or not.
+func TestAnElementNeedsNoCellSize(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	src := "digraph { a -> b }"
+	el := (run{theme: &inForce{}}).element(t.Context(), src, 80)
+	if el.Kind != "image" {
+		t.Fatalf("a window that named no cell size came back as %q", el.Kind)
+	}
+	png, err := base64.StdEncoding.DecodeString(el.PNG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _, err := pngSize(png)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w != el.Columns*pixel.AssumedCell.CellW {
+		t.Errorf("the picture is %d px across %d columns; cut for the assumed cell it is %d", w, el.Columns, el.Columns*pixel.AssumedCell.CellW)
+	}
+	under := run{at: place{tty: true, tmux: true, forced: true}, theme: &inForce{}}
+	if el := under.element(t.Context(), src, 80); el.Kind != "text" {
+		t.Errorf("a forced tmux came back as %q; Claude Code's Image there is a blank box", el.Kind)
 	}
 }
 
@@ -292,11 +358,12 @@ func TestTheAltIsOneLine(t *testing.T) {
 
 // A control character in a label or in a notice's quoted source reaches
 // neither a run nor the alt: Claude Code refuses a whole tree whose Text
-// holds one. What prints around it stays.
+// holds one. What prints around it stays. The rows are the wall's, where
+// a label is drawn as text.
 func TestNoControlCharacterReachesAnElement(t *testing.T) {
 	const controls = "\x00\x01\a\b\n\v\f\r\x1b\x1f\x7f\u0080\u0085\u009b\u009f"
 	src := "digraph { a [label=\"x\ay\x1bq\x01r\x7fs\u009bt\"]; a -> \"a label far wider than thirty columns\" }"
-	r := run{rung: rungCells, theme: &inForce{}}
+	r := run{at: place{tty: true, mosh: true}, theme: &inForce{}}
 	for _, c := range []struct {
 		name   string
 		width  int
@@ -328,13 +395,40 @@ func TestNoControlCharacterReachesAnElement(t *testing.T) {
 	}
 }
 
+// In a background job forced to draw Images the answer is the viewers':
+// an Image for windows it reaches and box drawing while one watches from
+// behind tmux, screen or mosh, and they come and go for as long as the
+// module's worker runs. The door says so, and the module asks again
+// rather than keep it. Anywhere else the answer is the screen's, and kept.
+func TestAForcedJobsElementIsMarkedTheViewers(t *testing.T) {
+	outsideTmux(t)
+	t.Setenv("HOME", t.TempDir())
+	for _, c := range []struct {
+		name    string
+		at      place
+		kind    string
+		viewers bool
+	}{
+		{"a window", place{tty: true}, "image", false},
+		{"a forced job nobody watches", place{tty: true, bg: true, forced: true, watch: term.ViewNobody}, "image", true},
+		{"a forced job watched from behind tmux", place{tty: true, bg: true, forced: true, watch: term.ViewBehind}, "text", true},
+		{"a job not forced", place{tty: true, bg: true}, "text", false},
+	} {
+		standAt(t, c.at)
+		el := elementThroughMain(t, "digraph { a -> b }", "-element", "-cols", "80")
+		if el.Kind != c.kind || el.Viewers != c.viewers {
+			t.Errorf("%s: came back as %q, viewers %v; want %q, viewers %v", c.name, el.Kind, el.Viewers, c.kind, c.viewers)
+		}
+	}
+}
+
 // The door itself, through Main: the source on stdin, one JSON object on
 // stdout, whatever the source is.
 func TestTheElementDoorPrintsOneObject(t *testing.T) {
-	clearImageEnv(t)
+	outsideTmux(t)
 	t.Setenv("TERM", "xterm-256color")
 	for _, c := range []struct{ src, kind string }{
-		{"digraph { a -> b }", "text"},
+		{"digraph { a -> b }", "image"},
 		{"\xff\xfe not text", "none"},
 	} {
 		in, err := os.CreateTemp(t.TempDir(), "stdin-*")

@@ -1,4 +1,4 @@
-// cells_test.go — laws for the cells rung, one case per rule written into
+// cells_test.go — laws for box drawing, one case per rule written into
 // the code.
 //
 // These exist to show that each design actually kills the class of bug it
@@ -1207,7 +1207,7 @@ func TestMultiLineLabelGrowsItsBox(t *testing.T) {
 // the oracle's corpus under `own/` so the reader is asked the same
 // question of a real drawing. A law without a fixture is not a law.
 
-// armed is every glyph this rung draws, with the sides it can carry a
+// armed is every glyph box drawing draws, with the sides it can carry a
 // line on: the arms of every cell the vocabulary draws as that glyph,
 // taken together. It is how a law below asks the one question a reader
 // asks of a cell — does a line leave here, that way — without a table of
@@ -1609,9 +1609,9 @@ func TestABoxIsItsLabelAndACellOfAirEachSide(t *testing.T) {
 
 // BOXES. Every shape is some box. The round family — ellipse, circle and
 // the rest, and the default, which is ellipse — draws with rounded
-// corners; everything else is square. A shape this rung has never heard
+// corners; everything else is square. A shape box drawing has never heard
 // of still draws, because a graph that will not draw is the one failure
-// this rung does not have.
+// box drawing does not have.
 func TestEveryShapeIsSomeBox(t *testing.T) {
 	for _, c := range []struct {
 		shape, style string
@@ -1728,7 +1728,7 @@ func TestTheDrawingIsItsOwnRowsAndNotTheWindows(t *testing.T) {
 
 // SIZE. A graph too wide for the window is turned rather than cut: the
 // same graph comes back down the page, inside the width. This is the
-// flip the pixels rung makes, made here.
+// flip the picture makes, made here.
 func TestTooWideForTheWindowIsTurned(t *testing.T) {
 	const src = "digraph { rankdir=LR; alpha -> beta -> gamma -> delta -> epsilon }\n"
 	wide := plain(drawn(t, src, 200))

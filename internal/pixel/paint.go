@@ -27,6 +27,7 @@ package pixel
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -57,17 +58,14 @@ const (
 	// A tiny graph in a tall region would otherwise be blown up without
 	// limit; past this the picture is not better, only heavier.
 	maxZoom = 8.0
-	// maxPixels is the ceiling on the image itself. The rows are already
-	// bounded by grid.MaxRows and the columns by the 297 marks a
-	// placeholder cell can be numbered with, so the one term nobody
-	// bounded is the cell, which -cell takes on trust and a terminal
-	// answers for itself. The largest picture those bounds allow on a 4K
-	// screen is 297 columns of a 13px cell by 120 rows of a 30px one —
-	// 3861 x 3600, fourteen million pixels — so this is twice the biggest
-	// real one. The image at the ceiling is 128MB of RGBA and the process
-	// about two and a half times that: measured, a 9760x2838 picture took
-	// 1.63s and peaked at 259MB. Past the ceiling there is no picture and
-	// the glyphs draw.
+	// maxPixels is the ceiling on the image itself. A block is at most
+	// MaxCols by MaxRows, but the cell is whatever -cell was handed or the
+	// terminal answered for itself, so the block alone bounds nothing: 255
+	// by 255 cells of 20x44 is 57 million pixels. The cut keeps a picture
+	// at MaxSide a side, half this, and paint refuses past it for any
+	// caller that did not. The image at the ceiling is 128MB of RGBA and
+	// the process about two and a half times that: measured, a 9760x2838
+	// picture took 1.63s and peaked at 259MB.
 	maxPixels = 32 << 20
 	// maxFontBytes is the ceiling on a font file a theme names, which the
 	// painter reads whole. Measured, the largest font on this box is
@@ -122,8 +120,10 @@ func canvas(d *layout.Drawing) box {
 	return b
 }
 
-// paintPNG is the picture at a zoom, encoded as the terminal takes it.
-func paintPNG(ctx context.Context, d *layout.Drawing, face string, zoom float64) ([]byte, error) {
+// paintPNG is the picture at a zoom, encoded as the terminal takes it: in
+// full colour, or paletted where full colour weighs more than ceiling. The
+// caller judges what comes back; a paletted picture can still be over.
+func paintPNG(ctx context.Context, d *layout.Drawing, face string, zoom float64, ceiling int) ([]byte, error) {
 	im, err := paint(ctx, d, face, zoom)
 	if err != nil {
 		return nil, err
@@ -132,8 +132,207 @@ func paintPNG(ctx context.Context, d *layout.Drawing, face string, zoom float64)
 	if err := png.Encode(&buf, im); err != nil {
 		return nil, err
 	}
+	if buf.Len() <= ceiling {
+		return buf.Bytes(), nil
+	}
+	buf.Reset()
+	if err := png.Encode(&buf, paletted(im)); err != nil {
+		return nil, err
+	}
 	return buf.Bytes(), nil
 }
+
+// ---------- the palette ----------
+
+// paletted is the picture in 256 colours at most. A graph is a few colours
+// — fill, stroke, type, the clear ground — and the antialiasing between
+// them, so what a palette loses is shades of an edge.
+//
+// Colours are counted as painted, premultiplied, and fully clear is held
+// out as an entry of its own: it is most of every picture, and a box that
+// averaged it with the faint rim of a stroke would lay a haze over the
+// terminal's ground. Up to 255 other colours are kept exactly. Past that
+// they are median-cut: the box with the most error is split at the
+// weighted median of its widest channel, until there are 255, and every
+// colour takes the entry nearest it. No dithering: on line art it is noise
+// along every edge, and noise is what deflate packs worst. Measured under
+// Xvfb, a 238x161-cell paletted picture on a clear ground draws whole in
+// kitty 0.48.2 and in ghostty 1.3.1, the ground the terminal's own.
+func paletted(im *image.RGBA) *image.Paletted {
+	b := im.Bounds()
+	w, h := b.Dx(), b.Dy()
+	key := func(p []uint8) uint32 {
+		return uint32(p[0])<<24 | uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3])
+	}
+	// Counted a run at a time: the ground and the fills are long runs, and
+	// a map is the slow part.
+	counts := map[uint32]int{}
+	prev, run := uint32(0), 0
+	for y := 0; y < h; y++ {
+		row := im.Pix[y*im.Stride : y*im.Stride+w*4]
+		for i := 0; i < len(row); i += 4 {
+			k := key(row[i:])
+			if k == prev {
+				run++
+				continue
+			}
+			if run > 0 {
+				counts[prev] += run
+			}
+			prev, run = k, 1
+		}
+	}
+	if run > 0 {
+		counts[prev] += run
+	}
+	var all []swatch
+	for k, n := range counts {
+		if k&0xff == 0 {
+			continue
+		}
+		all = append(all, swatch{c: [4]uint8{uint8(k >> 24), uint8(k >> 16), uint8(k >> 8), uint8(k)}, n: n})
+	}
+	// Map order is no order; the palette has to be the same palette every
+	// time the same picture is painted, or a repaint is other bytes.
+	slices.SortFunc(all, func(a, b swatch) int { return cmp.Compare(key(a.c[:]), key(b.c[:])) })
+
+	entries := []color.RGBA{{}}
+	if len(all) <= 255 {
+		for _, s := range all {
+			entries = append(entries, color.RGBA{s.c[0], s.c[1], s.c[2], s.c[3]})
+		}
+	} else {
+		entries = append(entries, medianCut(all, 255)...)
+	}
+	pal := make(color.Palette, len(entries))
+	for i, c := range entries {
+		pal[i] = c
+	}
+
+	index := make(map[uint32]uint8, len(counts))
+	nearest := func(k uint32) uint8 {
+		best, bestD := 0, math.MaxInt
+		for i, c := range entries {
+			d := sq(int(c.R)-int(k>>24)) + sq(int(c.G)-int(k>>16&0xff)) +
+				sq(int(c.B)-int(k>>8&0xff)) + sq(int(c.A)-int(k&0xff))
+			if d < bestD {
+				best, bestD = i, d
+			}
+		}
+		return uint8(best)
+	}
+	for k := range counts {
+		if k&0xff != 0 {
+			index[k] = nearest(k)
+		}
+	}
+
+	out := image.NewPaletted(image.Rect(0, 0, w, h), pal)
+	for y := 0; y < h; y++ {
+		row := im.Pix[y*im.Stride : y*im.Stride+w*4]
+		dst := out.Pix[y*out.Stride : y*out.Stride+w]
+		prevK, prevI := uint32(0), uint8(0)
+		for x := range dst {
+			k := key(row[x*4:])
+			if k&0xff == 0 {
+				k = 0
+			}
+			if k != prevK {
+				prevK, prevI = k, index[k]
+			}
+			dst[x] = prevI
+		}
+	}
+	return out
+}
+
+// swatch is one colour of a picture, premultiplied, and how many pixels
+// are painted in it.
+type swatch struct {
+	c [4]uint8
+	n int
+}
+
+func sq(v int) int { return v * v }
+
+// medianCut cuts the colours into at most n boxes and answers each box's
+// mean, weighted by its pixels. A box's error is its pixels' squared
+// distance from that mean, summed: a box of one colour has none and is
+// never cut.
+func medianCut(all []swatch, n int) []color.RGBA {
+	type cube struct {
+		s     []swatch
+		mean  [4]float64
+		err   float64
+		chann int
+	}
+	measure := func(s []swatch) cube {
+		c := cube{s: s}
+		total := 0.0
+		for _, w := range s {
+			for ch := range 4 {
+				c.mean[ch] += float64(w.n) * float64(w.c[ch])
+			}
+			total += float64(w.n)
+		}
+		for ch := range 4 {
+			c.mean[ch] /= total
+		}
+		var spread [4]float64
+		for _, w := range s {
+			for ch := range 4 {
+				spread[ch] += float64(w.n) * sq64(float64(w.c[ch])-c.mean[ch])
+			}
+		}
+		for ch := range 4 {
+			c.err += spread[ch]
+			if spread[ch] > spread[c.chann] {
+				c.chann = ch
+			}
+		}
+		return c
+	}
+	cubes := []cube{measure(all)}
+	for len(cubes) < n {
+		worst := -1
+		for i, c := range cubes {
+			if len(c.s) > 1 && (worst < 0 || c.err > cubes[worst].err) {
+				worst = i
+			}
+		}
+		if worst < 0 {
+			break
+		}
+		c := cubes[worst]
+		ch := c.chann
+		slices.SortStableFunc(c.s, func(a, b swatch) int { return int(a.c[ch]) - int(b.c[ch]) })
+		total := 0
+		for _, w := range c.s {
+			total += w.n
+		}
+		at, run := 1, 0
+		for i, w := range c.s {
+			run += w.n
+			if 2*run >= total {
+				at = i + 1
+				break
+			}
+		}
+		at = min(max(at, 1), len(c.s)-1)
+		cubes[worst] = measure(c.s[:at])
+		cubes = append(cubes, measure(c.s[at:]))
+	}
+	out := make([]color.RGBA, len(cubes))
+	for i, c := range cubes {
+		out[i] = color.RGBA{
+			uint8(math.Round(c.mean[0])), uint8(math.Round(c.mean[1])),
+			uint8(math.Round(c.mean[2])), uint8(math.Round(c.mean[3])),
+		}
+	}
+	return out
+}
+
+func sq64(v float64) float64 { return v * v }
 
 // paint draws a laid-out picture at a zoom. face is the theme's, which is
 // a face only where it names a font file; see the font table below.

@@ -4,6 +4,7 @@
 package drawer
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -34,8 +35,7 @@ func mustTheme(t *testing.T, src string) *theme.Theme {
 func TestPixelLedgerRepaintsUnderTheOldIDs(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("DRAWER_STATE", t.TempDir())
-	t.Setenv("TMPDIR", t.TempDir()) // the pictures kitty is not here to collect
-	// the terminal is a file here: transmitFile opens it, it does not make it
+	// the terminal is a file here: pixel.Send opens it, it does not make it
 	tty := filepath.Join(t.TempDir(), "tty")
 	if err := os.WriteFile(tty, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -57,6 +57,9 @@ func TestPixelLedgerRepaintsUnderTheOldIDs(t *testing.T) {
 	out, err := os.ReadFile(tty)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if n := len(sentPictures(t, out)); n != 2 {
+		t.Errorf("%d whole pictures came out of the escapes, want 2", n)
 	}
 	for _, p := range []pixel.Picture{a, b} {
 		id := ",i=" + strconv.Itoa(int(pixel.ImageID(p.Src, p.Cols, p.Rows))) + ","
@@ -82,7 +85,6 @@ func TestPixelLedgerRepaintsUnderTheOldIDs(t *testing.T) {
 func TestPixelLedgerRepaintsAsLaidOut(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("DRAWER_STATE", t.TempDir())
-	t.Setenv("TMPDIR", t.TempDir())
 	tty := filepath.Join(t.TempDir(), "tty")
 	if err := os.WriteFile(tty, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -105,21 +107,59 @@ func TestPixelLedgerRepaintsAsLaidOut(t *testing.T) {
 	if len(l.Pictures) != 1 || l.Pictures[0].Rankdir != cgraph.TBRank {
 		t.Fatalf("the ledger did not keep the orientation with the cut: %+v", l.Pictures)
 	}
-	// The picture itself: the terminal is not here to collect it, so it is
-	// still in the temp dir this law gave the run.
-	sent, err := filepath.Glob(filepath.Join(os.TempDir(), "tty-graphics-protocol-graph-*.png"))
-	if err != nil || len(sent) != 1 {
-		t.Fatalf("%d pictures went to the terminal, want one: %v", len(sent), err)
-	}
-	png, err := os.ReadFile(sent[0])
+	// The picture itself, read back out of the escapes the terminal got.
+	out, err := os.ReadFile(tty)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, h, err := pngSize(png)
+	sent := sentPictures(t, out)
+	if len(sent) != 1 {
+		t.Fatalf("%d pictures went to the terminal, want one", len(sent))
+	}
+	w, h, err := pngSize(sent[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if w != 12*geom.CellW || h <= w {
 		t.Errorf("the picture sent is %dx%d px; a top-down a -> b on twelve columns is taller than it is wide", w, h)
 	}
+}
+
+// sentPictures reads back every picture in what was written to a terminal:
+// kitty graphics escapes, a picture's chunks joined from the one with the
+// keys to the one that says m=0, and its base64 decoded.
+func sentPictures(t *testing.T, out []byte) [][]byte {
+	t.Helper()
+	var pics [][]byte
+	var data strings.Builder
+	open := false
+	for _, esc := range strings.Split(string(out), "\x1b_G")[1:] {
+		end := strings.Index(esc, "\x1b\\")
+		head, body, ok := strings.Cut(esc[:max(end, 0)], ";")
+		if end < 0 || !ok {
+			t.Fatalf("an escape that does not close: %.80q", esc)
+		}
+		keys := map[string]string{}
+		for _, kv := range strings.Split(head, ",") {
+			k, v, _ := strings.Cut(kv, "=")
+			keys[k] = v
+		}
+		if keys["a"] == "T" {
+			data.Reset()
+			open = true
+		}
+		if !open {
+			t.Fatalf("a chunk with no picture opened before it: %.80q", head)
+		}
+		data.WriteString(body)
+		if keys["m"] != "1" {
+			png, err := base64.StdEncoding.DecodeString(data.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			pics = append(pics, png)
+			open = false
+		}
+	}
+	return pics
 }

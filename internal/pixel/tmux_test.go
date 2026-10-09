@@ -1,6 +1,5 @@
-// tmux_test.go — laws for the two things that decide whether a picture
-// arrives: which terminals draw the cells, and the shape the escape has to
-// have to get past tmux.
+// tmux_test.go — laws for what decides whether a picture gets past tmux:
+// the shape the escape has to have, and what has to be true of the pane.
 
 package pixel
 
@@ -8,33 +7,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
-
-// The gate, in one place. Every terminal in this law was driven on the rig
-// with this very mechanism: kitty and ghostty drew the picture in its rows;
-// wezterm, konsole and alacritty drew 576 tofu boxes where it should have
-// been. A name nobody measured is not on the list.
-func TestPlaceholdersIsTheListOfTerminalsThatDrawThem(t *testing.T) {
-	for name, want := range map[string]bool{
-		"xterm-kitty":    true,
-		"xterm-ghostty":  true,
-		"xterm-256color": false,
-		"wezterm":        false,
-		"konsole-256":    false,
-		"alacritty":      false,
-		"tmux-256color":  false, // tmux's own: term.Name answers the terminal behind it
-		"":               false,
-	} {
-		if got := Placeholders(name); got != want {
-			t.Errorf("Placeholders(%q) is %v, want %v", name, got, want)
-		}
-	}
-}
 
 // The wrap, byte for byte. tmux ends a passthrough at the first ESC it
 // finds, so every ESC in the payload is doubled: seven bytes for the
@@ -56,38 +35,6 @@ func TestTheWrapIsTmuxsPassthrough(t *testing.T) {
 	}
 }
 
-// And Send is where it goes on: the picture's escape is wrapped when there
-// is a tmux in the way and is the APC it always was when there is not. The
-// tty is an ordinary file here, which is the whole of what Send needs of
-// one.
-func TestSendWrapsTheEscapeOnlyForTmux(t *testing.T) {
-	send := func(mux *Tmux) string {
-		tty := filepath.Join(t.TempDir(), "tty")
-		if err := os.WriteFile(tty, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if !Send(t.Context(), tty, []byte("not really a png"), 0x0100_0042, 12, 3, mux) {
-			t.Fatal("Send would not write")
-		}
-		b, err := os.ReadFile(tty)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	bare := send(nil)
-	if !strings.HasPrefix(bare, "\x1b_Ga=T,U=1,") || !strings.HasSuffix(bare, "\x1b\\") {
-		t.Fatalf("the bare escape is not the APC it always was: %q", bare)
-	}
-	if strings.Contains(bare, "\x1bPtmux;") {
-		t.Errorf("a picture with no multiplexer was wrapped: %q", bare)
-	}
-	wrapped := send(&Tmux{Socket: "/nowhere", Pane: "%0"})
-	if !strings.HasPrefix(wrapped, "\x1bPtmux;\x1b\x1b_Ga=T,U=1,") || !strings.HasSuffix(wrapped, "\x1b\x1b\\\x1b\\") {
-		t.Fatalf("Send did not put the escape inside the passthrough: %q", wrapped)
-	}
-}
-
 // A nil multiplexer is "there is no tmux", and every method reads it that
 // way rather than making the caller ask twice.
 func TestNoMultiplexerIsNothingToDo(t *testing.T) {
@@ -104,8 +51,8 @@ func TestNoMultiplexerIsNothingToDo(t *testing.T) {
 }
 
 // A tmux that will not answer is a wire this process knows is closed: the
-// note says so and the answer is false, which is what sends the rung above
-// back to the glyphs rather than leaving a reader rows of nothing.
+// note says so and the answer is false, which is what puts a notice over
+// the source rather than leaving a reader rows of nothing.
 //
 // Two ways for tmux not to answer, and they used to read apart. run() gave
 // back the same empty string for "exited 0 and said nothing" and for "never
@@ -152,7 +99,7 @@ func hangingTmux(t *testing.T) {
 // measured on eefabb0 as 20 s for a 2 s timeout, with the hook path stalled
 // a minute behind it. WaitDelay is what makes the number on the const the
 // number a hook actually pays, and the answer is an error rather than a
-// hang, which is what sends the rung above to the glyphs.
+// hang, which is what puts a notice over the source.
 func TestATmuxHoldingThePipeStillAnswersInTime(t *testing.T) {
 	hangingTmux(t)
 	mux := &Tmux{Socket: "/nowhere", Pane: "%0"}
@@ -203,7 +150,7 @@ func wedgedTmux(t *testing.T) {
 //
 // So 150 ms of context is 150 ms of tmux, and a context that is already
 // over is no tmux at all. Both answers are the closed wire, which is what
-// sends the rung above to the glyphs rather than leaving a reader rows of
+// puts a notice over the source rather than leaving a reader rows of
 // nothing.
 func TestTheTmuxClockIsWhatTheCallerHasLeft(t *testing.T) {
 	wedgedTmux(t)
@@ -242,6 +189,7 @@ func optionTmux(t *testing.T, inForce, own string) string {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "asked")
 	sh := "#!/bin/sh\nshift 2\nc=$1\ncase \" $* \" in *' -A '*) c=show-A;; esac\n" +
+		"[ \"$c\" = set ] && c=set=$6\n" +
 		"echo \"$c\" >>" + log + "\n" +
 		"case $c in show-A) echo '" + inForce + "';; show) echo '" + own + "';; esac\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(sh), 0o755); err != nil {
@@ -278,8 +226,8 @@ func TestThePassthroughIsAskedAboutOncePerProcess(t *testing.T) {
 	log := countingTmux(t)
 	mux := &Tmux{Socket: "/nowhere", Pane: "%0"}
 	note, through := mux.Allow(t.Context())
-	if !through || !strings.Contains(note, "set on") {
-		t.Fatalf("the first picture said %q, through=%v; want the pane turned on", note, through)
+	if !through || !strings.Contains(note, "set all") {
+		t.Fatalf("the first picture said %q, through=%v; want the pane set all", note, through)
 	}
 	note, through = mux.Allow(t.Context())
 	if !through {
@@ -288,7 +236,7 @@ func TestThePassthroughIsAskedAboutOncePerProcess(t *testing.T) {
 	if note != "" {
 		t.Errorf("the note was written twice: %q", note)
 	}
-	if got := asked(t, log); len(got) != 3 || got[0] != "show-A" || got[1] != "show" || got[2] != "set" {
+	if got := asked(t, log); len(got) != 3 || got[0] != "show-A" || got[1] != "show" || got[2] != "set=all" {
 		t.Errorf("tmux was run %v; want the two reads and the one set that followed them", got)
 	}
 }
@@ -315,7 +263,7 @@ func TestTheDoctorReadsTheSameMemory(t *testing.T) {
 // drawer writing a setting into a window nobody here is looking at.
 //
 // So it is a closed wire: nothing is asked, nothing is set, the note says
-// which pane it was about, and the rung above falls to the glyphs.
+// which pane it was about, and the graph is a notice over its source.
 func TestAnUnnamedPaneIsNotAPaneToWriteTo(t *testing.T) {
 	log := countingTmux(t)
 	mux := &Tmux{Socket: "/nowhere", Pane: ""}
@@ -355,7 +303,7 @@ func TestAllIsAlreadyThrough(t *testing.T) {
 // the server's value in force cannot tell them apart: -A answers "off" both
 // for a pane nobody set and for a pane somebody set off. So the pane is
 // asked without -A before anything is written, and an explicit off is left
-// exactly where it is — closed wire, glyphs, and the note says which of the
+// exactly where it is — closed wire, no picture, and the note says which of the
 // two it was.
 func TestAPaneThatSaidOffIsLeftAlone(t *testing.T) {
 	log := optionTmux(t, "off", "off")
@@ -394,15 +342,16 @@ func TestAPaneCarryingAValueNobodyKnowsIsLeftAlone(t *testing.T) {
 
 // A pane nobody has said anything about is the pane drawer writes to, and
 // the write is the only one it makes: the value in force is off because the
-// server's default is off, and the pane's own answer is empty.
+// server's default is off, and the pane's own answer is empty. What it
+// writes is all.
 func TestAPaneNobodySetIsTheOneWritten(t *testing.T) {
 	log := optionTmux(t, "off", "")
 	mux := &Tmux{Socket: "/nowhere", Pane: "%0"}
 	note, through := mux.Allow(t.Context())
-	if !through || !strings.Contains(note, "set on") {
-		t.Errorf("an unset pane said %q, through=%v; want it turned on", note, through)
+	if !through || !strings.Contains(note, "set all") {
+		t.Errorf("an unset pane said %q, through=%v; want it set all", note, through)
 	}
-	if got := asked(t, log); len(got) != 3 || got[0] != "show-A" || got[1] != "show" || got[2] != "set" {
+	if got := asked(t, log); len(got) != 3 || got[0] != "show-A" || got[1] != "show" || got[2] != "set=all" {
 		t.Errorf("tmux was run %v; want both reads and the one write", got)
 	}
 }
@@ -507,4 +456,240 @@ func failingSetTmux(t *testing.T) string {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return log
+}
+
+// "on" is not enough. tmux forwards a passthrough on "on" only from a pane
+// on screen: measured 2026-10-08, tmux 3.7c, kitty 0.48.2, a picture sent
+// while its pane's window was not current left a blank box for good, and
+// on "all" it drew when the window came back. So an "on" in force — the
+// server's, inherited, or the pane's own, which drawer 0.4 wrote there — is
+// raised to "all" on the pane.
+func TestOnIsRaisedToAll(t *testing.T) {
+	for _, own := range []string{"", "on"} {
+		log := optionTmux(t, "on", own)
+		mux := &Tmux{Socket: "/nowhere", Pane: "%0"}
+		note, through := mux.Allow(t.Context())
+		if !through || !strings.Contains(note, "was on; set all") {
+			t.Errorf("on in force, own %s: said %q, through=%v; want it set all", Quoted(own), note, through)
+		}
+		if got := asked(t, log); len(got) != 3 || got[2] != "set=all" {
+			t.Errorf("on in force, own %s: tmux was run %v; want both reads and set all", Quoted(own), got)
+		}
+	}
+}
+
+// A pane on "on" that will not take "all" still forwards a picture while it
+// is on screen, which is where a reader watches claude stream. It is a
+// wire, and the note says what it loses.
+func TestOnThatWillNotBeRaisedIsStillAWire(t *testing.T) {
+	dir := t.TempDir()
+	sh := "#!/bin/sh\nshift 2\ncase \" $* \" in *' -A '*) echo on; exit 0;; esac\n" +
+		"case $1 in set) echo \"can't set option\" >&2; exit 1;; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(sh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	note, through := (&Tmux{Socket: "/nowhere", Pane: "%0"}).Allow(t.Context())
+	if !through || !strings.Contains(note, "not on screen") {
+		t.Errorf("said %q, through=%v; want a wire, and the note saying a hidden pane loses its picture", note, through)
+	}
+}
+
+// tmux 3.3 and 3.3a take on and off and refuse all as a bad value:
+// measured on 3.3a, `set -p allow-passthrough all` exits 1 saying "bad
+// value: all". There on is set in its place, which is a wire for a pane
+// on screen, and the note says what a hidden one loses. A set refused in
+// other words is not answered with a second set.
+func TestATmuxWithNoAllIsSetOn(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "asked")
+	sh := "#!/bin/sh\nshift 2\nc=$1\ncase \" $* \" in *' -A '*) c=show-A;; esac\n" +
+		"[ \"$c\" = set ] && c=set=$6\n" +
+		"echo \"$c\" >>" + log + "\n" +
+		"case $c in show-A) echo off;; set=all) echo 'bad value: all' >&2; exit 1;; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(sh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	mux := &Tmux{Socket: "/nowhere", Pane: "%0"}
+	if !mux.Through(t.Context()) {
+		t.Error("Through says closed on a pane Allow sets on")
+	}
+	note, through := mux.Allow(t.Context())
+	if !through || !strings.Contains(note, "set on") || !strings.Contains(note, "not on screen") {
+		t.Errorf("said %q, through=%v; want the pane set on, and the note saying a hidden pane loses its picture", note, through)
+	}
+	if got := asked(t, log); len(got) != 4 || got[2] != "set=all" || got[3] != "set=on" {
+		t.Errorf("tmux was run %v; want both reads, all, then on", got)
+	}
+	if was, err := mux.Passthrough(t.Context()); was != "on" || err != nil {
+		t.Errorf("after setting on, the pane reads %q, %v", was, err)
+	}
+
+	log = failingSetTmux(t)
+	if _, through := (&Tmux{Socket: "/nowhere", Pane: "%0"}).Allow(t.Context()); through {
+		t.Error("a set refused outright was a wire")
+	}
+	if got := asked(t, log); len(got) != 3 {
+		t.Errorf("a set refused outright: tmux was run %v; want both reads and the one set", got)
+	}
+}
+
+// tmux before 3.3 has no allow-passthrough and forwards every passthrough.
+// It answers the question with "invalid option" (3.0 to 3.2) or "unknown
+// option", and that is an open wire, with nothing written and nothing to
+// note — not the closed wire a tmux that could not be asked is.
+func TestATmuxWithNoSuchOptionIsOpen(t *testing.T) {
+	for _, said := range []string{"invalid option: allow-passthrough", "show-options: unknown option -- p"} {
+		dir := t.TempDir()
+		log := filepath.Join(dir, "asked")
+		sh := "#!/bin/sh\necho \"$3\" >>" + log + "\necho '" + said + "' >&2\nexit 1\n"
+		if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(sh), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		mux := &Tmux{Socket: "/nowhere", Pane: "%0"}
+		note, through := mux.Allow(t.Context())
+		if !through || note != "" {
+			t.Errorf("%q: said %q, through=%v; want an open wire and nothing to say", said, note, through)
+		}
+		if !mux.Through(t.Context()) {
+			t.Errorf("%q: Through says closed where Allow says open", said)
+		}
+		if got := asked(t, log); len(got) != 1 {
+			t.Errorf("%q: tmux was run %v; want the one question", said, got)
+		}
+	}
+}
+
+// Through is Allow's judgement without the write, row for row of the
+// policy table. A pane Allow would set is a pane Through calls a wire.
+func TestThroughIsAllowWithoutTheWrite(t *testing.T) {
+	for _, c := range []struct {
+		inForce, own string
+		want         bool
+	}{
+		{"all", "", true},
+		{"all", "all", true},
+		{"on", "", true},
+		{"on", "on", true},
+		{"off", "", true},
+		{"off", "off", false},
+		{"off", "sometimes", false},
+	} {
+		log := optionTmux(t, c.inForce, c.own)
+		if got := (&Tmux{Socket: "/nowhere", Pane: "%0"}).Through(t.Context()); got != c.want {
+			t.Errorf("in force %s, own %s: Through is %v, want %v", c.inForce, Quoted(c.own), got, c.want)
+		}
+		for _, a := range asked(t, log) {
+			if strings.HasPrefix(a, "set") {
+				t.Errorf("in force %s, own %s: Through ran %s", c.inForce, Quoted(c.own), a)
+			}
+		}
+		if _, got := (&Tmux{Socket: "/nowhere", Pane: "%0"}).Allow(t.Context()); got != c.want {
+			t.Errorf("in force %s, own %s: Allow says %v, Through %v", c.inForce, Quoted(c.own), got, c.want)
+		}
+	}
+}
+
+// chainTmux is a tmux per socket: each answers `show -A` and `show` for
+// itself, out of a file named for its socket, and every question is
+// written down with the socket it was put to.
+func chainTmux(t *testing.T, answers map[string][2]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "asked")
+	for sock, a := range answers {
+		os.WriteFile(filepath.Join(dir, sock+".inforce"), []byte(a[0]+"\n"), 0o600)
+		os.WriteFile(filepath.Join(dir, sock+".own"), []byte(a[1]+"\n"), 0o600)
+	}
+	sh := "#!/bin/sh\ns=$(basename \"$2\")\nshift 2\nc=$1\ncase \" $* \" in *' -A '*) c=show-A;; esac\n" +
+		"[ \"$c\" = set ] && c=set=$6\n" +
+		"echo \"$s:$c\" >>" + log + "\n" +
+		"case $c in show-A) cat " + dir + "/$s.inforce;; show) cat " + dir + "/$s.own;; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(sh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return log
+}
+
+// A tmux inside a tmux is two passthroughs, and each tmux drops what it
+// was not allowed to forward. Every level is asked and set, innermost
+// first, each in its own server and its own pane.
+func TestEveryLevelIsAllowed(t *testing.T) {
+	log := chainTmux(t, map[string][2]string{"in": {"off", ""}, "out": {"on", ""}})
+	mux := &Tmux{Socket: "/x/in", Pane: "%0", outer: &Tmux{Socket: "/x/out", Pane: "%9"}}
+	note, through := mux.Allow(t.Context())
+	if !through {
+		t.Errorf("two levels both set all read as closed: %q", note)
+	}
+	want := []string{"in:show-A", "in:show", "in:set=all", "out:show-A", "out:show", "out:set=all"}
+	if got := asked(t, log); !slices.Equal(got, want) {
+		t.Errorf("tmux was run %v, want %v", got, want)
+	}
+	if !strings.Contains(note, "for pane %0") || !strings.Contains(note, "tmux, level 2 out: allow-passthrough was on; set all for pane %9") {
+		t.Errorf("the note does not say what was done at each level: %q", note)
+	}
+	if note, through := mux.Allow(t.Context()); note != "" || !through {
+		t.Errorf("the second picture said %q, through=%v; want both levels remembered", note, through)
+	}
+	if got := asked(t, log); len(got) != len(want) {
+		t.Errorf("the second picture ran tmux again: %v", got)
+	}
+}
+
+// A level that is closed ends it: what the inner tmux drops never reaches
+// the outer one, so the outer is not asked and nothing is written there.
+func TestAClosedLevelAsksNoFurther(t *testing.T) {
+	log := chainTmux(t, map[string][2]string{"in": {"off", "off"}, "out": {"off", ""}})
+	mux := &Tmux{Socket: "/x/in", Pane: "%0", outer: &Tmux{Socket: "/x/out", Pane: "%9"}}
+	if _, through := mux.Allow(t.Context()); through {
+		t.Error("an inner pane set off read as a wire")
+	}
+	if mux.Through(t.Context()) {
+		t.Error("Through reads an inner pane set off as a wire")
+	}
+	for _, a := range asked(t, log) {
+		if strings.HasPrefix(a, "out:") {
+			t.Errorf("the outer tmux was run %q behind a closed inner one", a)
+		}
+	}
+	log = chainTmux(t, map[string][2]string{"in": {"all", ""}, "out": {"off", "off"}})
+	mux = &Tmux{Socket: "/x/in", Pane: "%0", outer: &Tmux{Socket: "/x/out", Pane: "%9"}}
+	if _, through := mux.Allow(t.Context()); through {
+		t.Error("an outer pane set off read as a wire")
+	}
+}
+
+// The wrap at two levels: the inner tmux's wrap first and the outer's
+// around it, ESC doubled once per level, so unwrapping twice is the escape
+// again. Measured 2026-10-08, tmux 3.7c in tmux 3.7c in kitty 0.48.2: one
+// wrap per level draws.
+func TestTheWrapIsOncePerLevel(t *testing.T) {
+	esc := "\x1b_Ga=T;QUJD\x1b\\"
+	mux := &Tmux{Socket: "/in", Pane: "%0", outer: &Tmux{Socket: "/out", Pane: "%9"}}
+	got := mux.wrap(esc)
+	unwrap := func(s string) string {
+		if !strings.HasPrefix(s, "\x1bPtmux;") || !strings.HasSuffix(s, "\x1b\\") {
+			t.Fatalf("not inside a passthrough: %q", s)
+		}
+		body := strings.TrimSuffix(strings.TrimPrefix(s, "\x1bPtmux;"), "\x1b\\")
+		return strings.ReplaceAll(body, "\x1b\x1b", "\x1b")
+	}
+	if back := unwrap(unwrap(got)); back != esc {
+		t.Errorf("unwrapping twice gives %q, want %q", back, esc)
+	}
+	if n := strings.Count(got, "\x1b"); n != 2+2*2+2*4 {
+		t.Errorf("%d ESC in the double wrap, want 14: two of the outer's, four of the inner's, eight of the escape's", n)
+	}
+}
+
+// Multiplexer is the levels term found, innermost first, and nil where
+// there is no tmux.
+func TestNoTmuxIsNoMultiplexer(t *testing.T) {
+	t.Setenv("TMUX", "")
+	if m := Multiplexer(); m != nil {
+		t.Errorf("no tmux gave a multiplexer: %+v", m)
+	}
 }

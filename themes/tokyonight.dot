@@ -1,4 +1,4 @@
-// An example theme: tokyonight, the look the pixels rung was tuned on.
+// An example theme: tokyonight, the look the picture was tuned on.
 // The hook draws in Claude Code's own theme; this replaces it when
 // DRAWER_THEME names it, and `drawer -show-theme` prints the one it replaces.
 graph [bgcolor=transparent, pad=0.15, color="#565f89", fontcolor="#a9b1d6", style="rounded,dashed", penwidth=1]

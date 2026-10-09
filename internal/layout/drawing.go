@@ -7,9 +7,9 @@
 // width — so a renderer reading it is drawing graphviz's picture rather
 // than a picture of its own.
 //
-// Both rungs read it: the cells rung quantises it onto the grid, the
-// pixels rung paints it. So the types live here, beside the door that
-// makes them, and neither rung has to reach across for the other's.
+// Both drawings read it: box drawing quantises it onto the grid, the
+// picture paints it. So the types live here, beside the door that makes
+// them, and neither has to reach across for the other's.
 //
 // Measured on go-graphviz v0.2.10, on this box:
 //

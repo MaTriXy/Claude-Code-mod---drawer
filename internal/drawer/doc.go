@@ -1,2 +1,2 @@
-// Package drawer is the binary: the flags, the hook wire, and the ladder of rungs.
+// Package drawer is the binary: the flags, the hook wire, and what a fence becomes where.
 package drawer

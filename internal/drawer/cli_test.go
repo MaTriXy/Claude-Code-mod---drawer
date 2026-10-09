@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,20 +91,23 @@ func TestTheDoctorDoorSaysTheWindowItWasHanded(t *testing.T) {
 	t.Setenv("TMUX_PANE", "")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("DRAWER_STATE", t.TempDir())
+	standAt(t, place{tty: true})
 	probe := func() (int, term.Geom, term.WidthFrom) {
 		return 120, term.Geom{CellW: 9, CellH: 20}, term.FromTTY
 	}
 	var b strings.Builder
-	r := newRun(t.Context(), rungAuto, "/tmp/deltas.jsonl", &inForce{th: &theme.Theme{}})
+	r := newRun(t.Context(), "/tmp/deltas.jsonl", &inForce{th: &theme.Theme{}})
 	if code := r.runDoctor(t.Context(), &b, probe); code != 0 {
 		t.Fatalf("-doctor exited %d", code)
 	}
 	for _, want := range []string{
 		"terminal: xterm-kitty",
+		"output: the terminal",
 		"columns: 120 (from tty)",
 		"cell: 9x20 px",
-		"placeholders: yes",
 		"tmux: no",
+		"hook: picture",
+		"module: picture, as Claude Code's Image",
 		"tee: /tmp/deltas.jsonl",
 	} {
 		if !strings.Contains(b.String(), want) {
@@ -112,11 +116,12 @@ func TestTheDoctorDoorSaysTheWindowItWasHanded(t *testing.T) {
 	}
 }
 
-// -doctor is what a hook process would decide from, said out loud: ten
-// facts, one per line, in the order the ladder decides them. Under a pipe
-// there is no window to ask — the columns are the number nobody chose and
-// the cell size is unknown — and a terminal that says nothing gets cells,
-// which every terminal draws with its own hand.
+// -doctor is what a hook process would decide from, said out loud: the
+// facts, one per line, then what they decide. Under a pipe there is no
+// window to ask — the columns are the number nobody chose and the cell
+// size is unknown — and a stdout that is not the terminal gets the fence
+// back as it came. The module's screens are Claude Code's to draw on, and
+// they get a picture.
 //
 // The window is handed in rather than probed: `go test` runs under the go
 // command, and the go command's own stdin is a terminal on the machine this
@@ -125,19 +130,25 @@ func TestTheDoctorDoorSaysTheWindowItWasHanded(t *testing.T) {
 func TestDoctorSaysWhatAHookWouldSee(t *testing.T) {
 	t.Setenv("TERM", "dumb")
 	t.Setenv("TMUX", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("DRAWER_STATE", t.TempDir())
 	var b strings.Builder
-	newRun(t.Context(), rungAuto, "", &inForce{}).doctor(t.Context(), &b, 100, term.FromDefault)
+	newRun(t.Context(), "", &inForce{}).doctor(t.Context(), &b, 100, term.FromDefault)
 	said := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
 	want := []string{
 		"drawer: ",
 		"terminal: dumb",
+		"output: not the terminal (a file or a pipe)",
 		"tmux: no",
+		"screen: no",
+		"mosh: no",
+		"job: foreground",
+		"images forced: no",
 		"columns: 100 (from default)",
-		"cell: unknown: the terminal did not say",
-		"placeholders: no",
-		"rung: cells (asked: auto)",
+		"cell: unknown: the terminal did not say; a picture is cut for 9x20",
+		"hook: source: claude's output is not a terminal, so the fence stays as it arrived",
+		"module: picture, as Claude Code's Image",
 		"theme: Claude Code's dark",
 		"state: ",
 		"tee: none",
@@ -150,8 +161,8 @@ func TestDoctorSaysWhatAHookWouldSee(t *testing.T) {
 			t.Errorf("line %d is %q, want it to open %q", i+1, said[i], w)
 		}
 	}
-	if !strings.HasSuffix(said[8], " (writable)") {
-		t.Errorf("a state directory this law just made is not writable: %q", said[8])
+	if !strings.HasSuffix(said[13], " (writable)") {
+		t.Errorf("a state directory this law just made is not writable: %q", said[13])
 	}
 }
 
@@ -182,7 +193,7 @@ func TestDoctorSaysWhichThemeCameOut(t *testing.T) {
 	}
 	for _, c := range cases {
 		var b strings.Builder
-		newRun(t.Context(), rungAuto, "", c.th).doctor(t.Context(), &b, 100, term.FromDefault)
+		newRun(t.Context(), "", c.th).doctor(t.Context(), &b, 100, term.FromDefault)
 		line := ""
 		for _, l := range strings.Split(b.String(), "\n") {
 			if strings.HasPrefix(l, "theme: ") {
@@ -221,7 +232,7 @@ func TestTheDoctorLineCarriesNothingTheTerminalWouldObey(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("DRAWER_STATE", t.TempDir())
 	var b strings.Builder
-	r := newRun(t.Context(), rungAuto, "", &inForce{th: &theme.Theme{}})
+	r := newRun(t.Context(), "", &inForce{th: &theme.Theme{}})
 	if code := r.runDoctor(t.Context(), &b, func() (int, term.Geom, term.WidthFrom) {
 		return 100, term.Geom{}, term.FromDefault
 	}); code != 0 {
@@ -303,7 +314,7 @@ func captured(t *testing.T) func() string {
 	}
 }
 
-// The tmux line, in the four shapes it has. The question a reader under
+// The tmux line, in the shapes it has. The question a reader under
 // tmux actually has is not whether there is a tmux — they know — but
 // whether a picture crosses it, and the line answers with the value that
 // decides: the value in force where it is already through, the pane's own
@@ -318,14 +329,16 @@ func TestTheDoctorSaysWhetherAPictureCrossesTmux(t *testing.T) {
 	for _, c := range []struct {
 		name, force, own, pane, want string
 	}{
-		{"the value in force is on", "on", "", "%0",
-			"yes: pane %0, allow-passthrough on"},
+		{"the value in force is on, which the hook raises", "on", "", "%0",
+			"yes: pane %0, allow-passthrough on: drawer sets it all (on, in a tmux with no all) for this pane, and this pane only, when it draws a picture"},
+		{"the pane itself says on, which drawer 0.4 wrote", "on", "on", "%0",
+			"yes: pane %0, allow-passthrough on: drawer sets it all (on, in a tmux with no all) for this pane, and this pane only, when it draws a picture"},
 		{"the value in force is all, which is more than on", "all", "all", "%0",
 			"yes: pane %0, allow-passthrough all"},
 		{"the pane itself says off", "off", "off", "%0",
-			"yes: pane %0, allow-passthrough off, set on the pane itself: drawer leaves that alone and draws glyphs"},
-		{"TMUX_PANE named no pane", "on", "", "",
-			"yes, and TMUX_PANE names no pane: nothing can be asked or set here — no picture can cross this wire"},
+			"yes: pane %0, allow-passthrough off, set on the pane itself: drawer leaves that alone, and a graph is a notice over its source"},
+		{"no pane named", "on", "", "",
+			"yes, and neither TMUX_PANE nor claude's tty names a pane: nothing can be asked or set here — no picture can cross this wire"},
 	} {
 		log := optionTmux(t, c.force, c.own)
 		t.Setenv("TERM", "xterm-kitty")
@@ -334,7 +347,7 @@ func TestTheDoctorSaysWhetherAPictureCrossesTmux(t *testing.T) {
 		t.Setenv("HOME", t.TempDir())
 		t.Setenv("DRAWER_STATE", t.TempDir())
 		var b strings.Builder
-		r := newRun(t.Context(), rungAuto, "", &inForce{th: &theme.Theme{}})
+		r := newRun(t.Context(), "", &inForce{th: &theme.Theme{}})
 		if code := r.runDoctor(t.Context(), &b, func() (int, term.Geom, term.WidthFrom) {
 			return 100, term.Geom{}, term.FromDefault
 		}); code != 0 {
@@ -357,18 +370,20 @@ func TestTheDoctorSaysWhetherAPictureCrossesTmux(t *testing.T) {
 	}
 }
 
-// The rung line says what this wire gets. On a kitty with a cell size the
-// terminal can show pixels, and where the pane said no the drawing is
-// glyphs: drawBlock falls that way, and the doctor says so on the line a
-// reader greps, not only on the tmux line above it.
-func TestTheDoctorsRungIsWhatThisWireGets(t *testing.T) {
+// The hook line says what this wire gets. In a window the hook draws a
+// picture, and where the pane said no a graph is a notice over its source:
+// drawBlock says so there, and the doctor says so on the line a reader
+// greps, not only on the tmux line above it.
+func TestTheDoctorsHookLineIsWhatThisWireGets(t *testing.T) {
+	const closed = "hook: picture, but the tmux wire is closed: a graph is a notice over its source"
 	for _, c := range []struct {
 		name, force, own, pane, want string
 	}{
-		{"a wire already through", "all", "all", "%0", "rung: pixels (asked: auto)"},
-		{"a pane nobody set, which the hook would set on", "off", "", "%0", "rung: pixels (asked: auto)"},
-		{"a pane that said off", "off", "off", "%0", "rung: cells (asked: auto; pixels, but the tmux wire is closed)"},
-		{"no pane to ask about", "on", "", "", "rung: cells (asked: auto; pixels, but the tmux wire is closed)"},
+		{"a wire already through", "all", "all", "%0", "hook: picture"},
+		{"a pane nobody set, which the hook would set all", "off", "", "%0", "hook: picture"},
+		{"on, which the hook would set all", "on", "", "%0", "hook: picture"},
+		{"a pane that said off", "off", "off", "%0", closed},
+		{"no pane to ask about", "on", "", "", closed},
 	} {
 		log := optionTmux(t, c.force, c.own)
 		t.Setenv("TERM", "xterm-kitty")
@@ -376,8 +391,9 @@ func TestTheDoctorsRungIsWhatThisWireGets(t *testing.T) {
 		t.Setenv("TMUX_PANE", c.pane)
 		t.Setenv("HOME", t.TempDir())
 		t.Setenv("DRAWER_STATE", t.TempDir())
+		standAt(t, place{tty: true, tmux: true})
 		var b strings.Builder
-		r := newRun(t.Context(), rungAuto, "", &inForce{th: &theme.Theme{}})
+		r := newRun(t.Context(), "", &inForce{th: &theme.Theme{}})
 		if code := r.runDoctor(t.Context(), &b, func() (int, term.Geom, term.WidthFrom) {
 			return 100, term.Geom{CellW: 10, CellH: 24}, term.FromTTY
 		}); code != 0 {
@@ -385,18 +401,96 @@ func TestTheDoctorsRungIsWhatThisWireGets(t *testing.T) {
 		}
 		line := ""
 		for _, l := range strings.Split(b.String(), "\n") {
-			if strings.HasPrefix(l, "rung: ") {
+			if strings.HasPrefix(l, "hook: ") {
 				line = l
 			}
 		}
 		if line != c.want {
-			t.Errorf("%s: the rung line is\n %q\nwant %q", c.name, line, c.want)
+			t.Errorf("%s: the hook line is\n %q\nwant %q", c.name, line, c.want)
 		}
 		for _, ran := range asked(t, log) {
 			if ran == "set" {
 				t.Errorf("%s: -doctor wrote an option into somebody else's tmux", c.name)
 			}
 		}
+	}
+}
+
+// Who draws a fence, as the doctor says it: the hook's form and the
+// module's, which the place picks apart. A forced background job leaves
+// the fence to the module, and the module draws it as an Image; a job
+// nobody forced gets the hook's picture and the module's glyphs; a forced
+// tmux pane gets the hook's picture and, on the module's screens, glyphs.
+func TestTheDoctorSaysWhoDrawsWhere(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("DRAWER_STATE", t.TempDir())
+	const nobody = "nobody is watching this job, and a picture drawn now is a blank box in any window that attaches"
+	const behind = "a window watching this job is behind tmux, screen or mosh, which no picture from it crosses"
+	for _, c := range []struct {
+		name         string
+		at           place
+		hook, module string
+	}{
+		{"a forced background job", place{tty: true, bg: true, forced: true},
+			"hook: module: a background job with images forced, so the fence goes to the module as it arrived",
+			"module: picture, as Claude Code's Image"},
+		{"a background job", place{tty: true, bg: true},
+			"hook: picture",
+			"module: glyphs: Claude Code draws no Image in a background job unless CLAUDE_CODE_FORCE_TERMINAL_IMAGES is set"},
+		{"a forced tmux pane", place{tty: true, tmux: true, forced: true},
+			"hook: picture",
+			"module: glyphs: Claude Code draws no Image under tmux"},
+		{"screen", place{tty: true, screen: true},
+			"hook: glyphs: drawer has no way for a picture through screen",
+			"module: glyphs: Claude Code draws no Image under screen"},
+		{"mosh", place{tty: true, mosh: true},
+			"hook: glyphs: mosh passes no picture",
+			"module: glyphs: mosh passes no picture"},
+		{"a background job nobody watches", place{tty: true, bg: true, watch: term.ViewNobody},
+			"hook: glyphs: " + nobody,
+			"module: glyphs: Claude Code draws no Image in a background job unless CLAUDE_CODE_FORCE_TERMINAL_IMAGES is set"},
+		{"a forced background job watched from behind tmux", place{tty: true, bg: true, forced: true, watch: term.ViewBehind},
+			"hook: module: a background job with images forced, so the fence goes to the module as it arrived",
+			"module: glyphs: " + behind},
+		{"claude -p > file", place{},
+			"hook: source: claude's output is not a terminal, so the fence stays as it arrived",
+			"module: picture, as Claude Code's Image"},
+	} {
+		var b strings.Builder
+		(run{at: c.at, theme: &inForce{th: &theme.Theme{}}}).doctor(t.Context(), &b, 100, term.FromTTY)
+		lines := strings.Split(b.String(), "\n")
+		if !slices.Contains(lines, c.hook) || !slices.Contains(lines, c.module) {
+			t.Errorf("%s: -doctor did not say\n %q\n %q\nit said:\n%s", c.name, c.hook, c.module, b.String())
+		}
+	}
+}
+
+// Run from a shell, the doctor's place is the shell's, and the README puts
+// the forcing in settings.json's env, which reaches claude and its hooks
+// and not the shell. The line says where it is set rather than "no".
+func TestTheDoctorFindsTheForcingInTheSettings(t *testing.T) {
+	dir := t.TempDir()
+	user, project := filepath.Join(dir, "settings.json"), filepath.Join(dir, "project.json")
+	os.WriteFile(user, []byte(`{"theme":"dark","env":{"DRAWER_TEE":"/x"}}`), 0o644)
+	os.WriteFile(project, []byte(`{"env":{"CLAUDE_CODE_FORCE_TERMINAL_IMAGES":"1"}}`), 0o644)
+	files := []string{filepath.Join(dir, "missing.json"), user, project}
+	for _, c := range []struct {
+		name   string
+		forced bool
+		files  []string
+		want   string
+	}{
+		{"set where the doctor runs", true, files, "yes (CLAUDE_CODE_FORCE_TERMINAL_IMAGES)"},
+		{"set in settings only", false, files, "not in this shell; set in " + project + ", which claude and its hooks get"},
+		{"set nowhere", false, files[:2], "no"},
+	} {
+		if got := forcedLine(c.forced, settingsEnv(c.files, forceKey)); got != c.want {
+			t.Errorf("%s: the line is %q, want %q", c.name, got, c.want)
+		}
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	if got := settingsFiles(); got[0] != user {
+		t.Errorf("with CLAUDE_CONFIG_DIR set, the user's settings are read from %q", got[0])
 	}
 }
 
@@ -408,9 +502,36 @@ func TestTheDoctorsRungIsWhatThisWireGets(t *testing.T) {
 // Both answer before the run exists.
 //
 // The boundary is the point, so a door that does need the terminal stands
-// beside them: -context reads the rung it is describing, so it builds the
+// beside them: -context reads the place it is describing, so it builds the
 // run and asks.
 //
+// The rail's paint is the theme's user-message background as Claude Code
+// resolves it: the settings name a custom theme, the custom theme's file
+// lays its override over the stock palette, and -rail prints what came
+// out. This is the chain the hooks module cannot walk itself — it sees
+// only the theme's name — and the reason the door exists.
+func TestRailPrintsTheCustomThemesUserMessageBackground(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("DRAWER_THEME", "")
+	if err := os.MkdirAll(filepath.Join(home, ".claude", "themes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings := []byte(`{"theme":"custom:law"}`)
+	if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), settings, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	custom := []byte(`{"base":"dark","overrides":{"userMessageBackground":"#0b1419"}}`)
+	if err := os.WriteFile(filepath.Join(home, ".claude", "themes", "law.json"), custom, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := captured(t)
+	code := Main([]string{"-rail"})
+	if said := out(); code != 0 || said != "#0b1419\n" {
+		t.Fatalf("-rail exited %d saying %q; want 0 and %q", code, said, "#0b1419\n")
+	}
+}
+
 // This is also the one law that goes in through Main, so the ordering it
 // asserts is the ordering the binary has and not one a caller arranged.
 func TestTheDoorsThatNeedNoTerminalRunNoTmux(t *testing.T) {
@@ -420,6 +541,7 @@ func TestTheDoorsThatNeedNoTerminalRunNoTmux(t *testing.T) {
 	}{
 		{"-version", 0},
 		{"-show-theme", 0},
+		{"-rail", 0},
 		{"-context", 1},
 	} {
 		log := countingTmux(t)
@@ -429,7 +551,6 @@ func TestTheDoorsThatNeedNoTerminalRunNoTmux(t *testing.T) {
 		t.Setenv("HOME", t.TempDir())
 		t.Setenv("DRAWER_THEME", "")
 		t.Setenv("DRAWER_TEE", "")
-		t.Setenv("DRAWER_RENDER", "")
 		out := captured(t)
 		code := Main([]string{c.door})
 		said := out()

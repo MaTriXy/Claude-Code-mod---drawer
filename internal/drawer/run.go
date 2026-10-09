@@ -1,17 +1,11 @@
-// run.go — what one run of the binary knows: the rung asked for, and what
-// the terminal answered when asked.
+// run.go — what one run of the binary knows: where claude is drawing, and
+// what the terminal answered when asked.
 //
 // Built once, in Main, and filled out again in runHook when the payload
 // names its session, then carried down by value. Nothing below reads a
 // package global and nothing below can write one, which is why a law can
 // stand a run up with a literal instead of saving a variable and putting
 // it back.
-//
-// The rung was a string, compared in thirteen places across three files
-// with no compiler behind any of them: a typo in one was a silent fall to
-// the wrong drawing. It is three constants now, and the zero value is
-// auto — which is what -render already defaulted to, so a run nobody
-// filled in reads the terminal.
 
 package drawer
 
@@ -23,9 +17,10 @@ import (
 )
 
 type run struct {
-	rung rung      // -render / DRAWER_RENDER; rungAuto reads the terminal
+	at   place     // where claude is drawing: what a fence becomes is read from it
 	geom term.Geom // a cell in pixels, where the terminal reported one
-	term string    // TERM, for the auto rung
+	term string    // the terminal's name, for -doctor
+	tty  string    // where a picture is written: claude's terminal, set in runHook; a replay's stand-in
 	sess string    // Claude Code's session id: the ledger's key
 	tee  string    // -hooktee / DRAWER_TEE
 
@@ -34,69 +29,92 @@ type run struct {
 	theme *inForce // the theme, derived when the first picture asks
 }
 
-// newRun is the run main hands down. TERM is read here and not at probe
-// time, because it is available on every door and the window is not: a
-// -deltas replay never asks the window how big it is, and it still gets to
-// know what terminal it is replaying for. The multiplexer is read in the
-// same breath and for the same reason — it is an environment fact, and
-// under tmux it is also half of what the terminal's name is. The theme
-// arrives whole, because main is where -theme was read and where it was
-// found unreadable.
+// newRun is the run main hands down. The terminal's name is asked here, on
+// every door, though only -doctor prints it: under tmux the walk that
+// names it is the walk that finds every level of tmux, and the
+// multiplexer read in the next breath is built from that walk. The place
+// is read in the same breath: claude's environment and where its output
+// goes, the same on every door. The theme arrives whole, because main is
+// where -theme was read and where it was found unreadable.
 //
 // This is the one place the name is asked for, and it is asked once: under
-// tmux the answer costs a fork and a socket round-trip, and every rung
-// below reads the name out of the run instead. The context is why the ask
-// is here and not earlier — the deadline has to exist before somebody
-// else's program is run against it.
-func newRun(ctx context.Context, r rung, tee string, th *inForce) run {
-	return run{rung: r, term: term.Name(ctx), mux: pixel.Multiplexer(), tee: tee, theme: th}
+// tmux the answer costs a fork and a socket round-trip a level. The
+// context is why the ask is here and not earlier — the deadline has to
+// exist before somebody else's program is run against it.
+func newRun(ctx context.Context, tee string, th *inForce) run {
+	name := term.Name(ctx)
+	return run{at: readPlace(), term: name, mux: pixel.Multiplexer(), tee: tee, theme: th}
+}
+
+// place is where claude is drawing, as far as a picture is concerned: the
+// facts what a fence becomes is read from, read once, in newRun.
+type place struct {
+	tty    bool      // claude's stdout is a terminal: term.ToTerminal
+	tmux   bool      // a tmux is between claude and the terminal: TMUX
+	screen bool      // GNU screen is: STY
+	mosh   bool      // mosh is: term.Mosh
+	bg     bool      // claude is a background job's worker: term.Background
+	forced bool      // CLAUDE_CODE_FORCE_TERMINAL_IMAGES is set: term.Forced
+	watch  term.View // a background job's viewers: term.Watching; read only where bg
+}
+
+// readPlace reads the facts. A variable, so that a law stands a run in the
+// place it names: go test runs under the go command, whose stdout is a
+// terminal at home and a pipe on CI, and a law that read it would send
+// pictures into the developer's window. It is read after term.Name, whose
+// walk finds the tmux client mosh would be above.
+var readPlace = func() place {
+	at := place{
+		tty:    term.ToTerminal(),
+		tmux:   term.Tmux(),
+		screen: term.Screen(),
+		mosh:   term.Mosh(),
+		bg:     term.Background(),
+		forced: term.Forced(),
+	}
+	if at.bg {
+		at.watch = term.Watching()
+	}
+	return at
 }
 
 // probe asks the window how big it is. The columns come back, and where
-// they came from; the cell's pixel size lands in the run. Where there is no
-// terminal the geometry is zero and every rung below pixels still draws.
+// they came from; the cell's pixel size lands in the run. Where the
+// terminal names no cell size the geometry is zero, and a picture is cut
+// for pixel.AssumedCell.
 func (r *run) probe() (int, term.WidthFrom) {
 	cols, g, from := term.Size()
 	r.geom = g
 	return cols, from
 }
 
-// rung is which drawing this run makes. The zero value is auto, which
-// reads the terminal; the two others name themselves.
-type rung uint8
+// form is what a fence becomes. Nobody asks for one: the place decides
+// (hookForm, elementForm). The zero value is source, so a run nobody
+// filled in leaves every fence as it arrived.
+//
+//	source   the fence as it arrived: there is no screen to draw on
+//	picture  graphviz's own picture, in kitty's placeholder cells from the
+//	         hook, as Claude Code's Image from the module
+//	module   no drawing from the hook: the fence left as it arrived, for
+//	         the hooks module to draw as Claude Code's Image
+//	glyphs   box drawing, where no picture reaches (wall.go)
+type form uint8
 
 const (
-	rungAuto rung = iota
-	rungCells
-	rungPixels
+	formSource form = iota
+	formPicture
+	formModule
+	formGlyphs
 )
 
-func (r rung) String() string {
-	switch r {
-	case rungCells:
-		return "cells"
-	case rungPixels:
-		return "pixels"
+func (f form) String() string {
+	switch f {
+	case formPicture:
+		return "picture"
+	case formModule:
+		return "module"
+	case formGlyphs:
+		return "glyphs"
 	}
-	return "auto"
-}
-
-// parseRung reads -render / DRAWER_RENDER. Anything else is auto, which is
-// what a string nobody recognised already meant.
-//
-// `retired` is the second answer, and it is why this returns two things
-// now: `braille` and `octants` were rungs and are not, and a settings.json
-// that still pins one meant "auto" in silence. Somebody who pinned braille
-// to keep the old drawing got the pixels rung on kitty and never learned
-// why the word stopped working.
-func parseRung(s string) (r rung, retired bool) {
-	switch s {
-	case "cells":
-		return rungCells, false
-	case "pixels":
-		return rungPixels, false
-	case "braille", "octants":
-		return rungAuto, true
-	}
-	return rungAuto, false
+	return "source"
 }

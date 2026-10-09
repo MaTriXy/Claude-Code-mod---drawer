@@ -31,9 +31,10 @@ stage() {
 # The layers, and what each of them may import — every package this module
 # has, the binary's included, in what it imports for the build and for its
 # laws alike: a law reaching sideways is the same edge as any other. A cycle
-# is the compiler's to catch; a sideways edge — a rung importing a rung,
-# notice importing cells — compiles fine and is the thing this asserts.
-# drawer is the top and may import any of them.
+# is the compiler's to catch; a sideways edge — the picture importing box
+# drawing, notice importing cells — compiles fine and is the thing this
+# asserts. drawer is the top and may import any of them, and cells from one
+# file of its own (wall).
 layers_table() {
   cat <<'TABLE'
   grid       (nothing internal)
@@ -79,6 +80,17 @@ layers() {
     ./cmd/... ./internal/...) || return 1
   bad=$(printf '%s\n' "$list" | sideways | sort -u)
   [ -z "$bad" ] || { printf '%s\n\nthe layers, and what each may import:\n' "$bad"; layers_table; return 1; }
+  wall
+}
+# wall holds box drawing to the one place it is drawn: the places no picture
+# reaches (internal/drawer/wall.go). Every other file, laws included, gets
+# there through it.
+wall() {
+  files=$(grep -l '"github.com/sureffi/drawer/internal/cells"' cmd/*/*.go internal/*/*.go | grep -v '^internal/cells/')
+  [ "$files" = internal/drawer/wall.go ] || {
+    printf 'internal/cells is imported by:\n%s\nand only internal/drawer/wall.go may\n' "$files"
+    return 1
+  }
 }
 
 mkdir -p bin
@@ -94,17 +106,11 @@ gofmt_clean() { f=$(gofmt -l .); [ -z "$f" ] || { printf '%s\n' "$f"; return 1; 
 stage "gofmt" gofmt_clean || true
 stage "laws (go test -race)" go test -race ./... || true
 
-# The two rungs, on the source the harness and the delta fixture both carry.
-# The pixels rung is stood up by the -png stage below, which is the one cut
-# that needs no terminal; here the glyphs draw, and draw again in the pens
-# the graph asked for.
-stage "dot: cells" ./bin/drawer -dot testdata/chain.dot -size 100x14 -render cells || true
-stage "dot: colour cells" ./bin/drawer -dot testdata/colour.dot -size 100x20 -render cells || true
-
-# A theme file is read by graphviz's parser; the example themes must load,
-# and the theme in force — Claude Code's, derived — must print as DOT.
+# A theme file is read by graphviz's parser; the example themes must load
+# and paint, and the theme in force — Claude Code's, derived — must print as
+# DOT.
 for f in themes/tokyonight.dot themes/tokyonight-day.dot; do
-  stage "theme: $f" ./bin/drawer -theme $f -dot testdata/chain.dot -size 100x14 -render cells || true
+  stage "theme: $f" ./bin/drawer -theme $f -dot testdata/chain.dot -png "bin/$(basename "$f" .dot).png" || true
 done
 stage "show-theme" ./bin/drawer -show-theme || true
 stage "context" ./bin/drawer -context || true
@@ -122,7 +128,9 @@ else
 fi
 # The wrapper, on this checkout: a built bin/drawer is linked into a scratch
 # data dir and the context line comes back through it, then the hook route
-# draws a fence through the same link.
+# answers through the same link. A stage has no terminal, so the hook hands
+# the fence back as it came ({}, hookForm); the payload in its tee is what
+# says this checkout's binary is the one that answered.
 stage "plugin: sh -n" sh -n scripts/drawer scripts/release.sh || true
 rm -rf bin/pdata
 session_speaks() {
@@ -130,25 +138,24 @@ session_speaks() {
     grep -q '^drawer: a ```dot fence' &&
     [ "$(readlink bin/pdata/drawer)" = "$PWD/bin/drawer" ]
 }
-hook_draws() {
-  printf '{"delta":"```dot\\ndigraph{a->b}\\n```\\n","final":true,"message_id":"chk","index":0}' |
-    CLAUDE_PLUGIN_ROOT=. CLAUDE_PLUGIN_DATA=bin/pdata DRAWER_STATE=bin/pdata ./scripts/drawer hook |
-    grep -q displayContent
+# hook_answers DATA ROOT ID — the hook through ROOT's wrapper, its data in
+# DATA: it answers {} and the payload is in its tee.
+hook_answers() {
+  rm -f "$1/tee.jsonl"
+  out=$(printf '{"delta":"```dot\\ndigraph{a->b}\\n```\\n","final":true,"message_id":"%s","index":0}' "$3" |
+    CLAUDE_PLUGIN_ROOT=$2 CLAUDE_PLUGIN_DATA=$1 DRAWER_STATE=$1 DRAWER_TEE=$1/tee.jsonl "$2/scripts/drawer" hook) &&
+    [ "$out" = "{}" ] && grep -q "\"message_id\":\"$3\"" "$1/tee.jsonl"
 }
 stage "plugin: session" session_speaks || true
-stage "plugin: hook" hook_draws || true
+stage "plugin: hook" hook_answers bin/pdata . chk || true
 # The hook with no session before it — the plugin installed mid-session
-# and reloaded — draws with the checkout's binary, nothing put in place.
+# and reloaded — answers with the checkout's binary, nothing put in place.
 rm -rf bin/pdata-cold
-hook_cold() {
-  printf '{"delta":"```dot\\ndigraph{a->b}\\n```\\n","final":true,"message_id":"cold","index":0}' |
-    CLAUDE_PLUGIN_ROOT=. CLAUDE_PLUGIN_DATA=bin/pdata-cold DRAWER_STATE=bin/pdata-cold ./scripts/drawer hook |
-    grep -q displayContent
-}
-stage "plugin: hook, cold" hook_cold || true
+mkdir -p bin/pdata-cold
+stage "plugin: hook, cold" hook_answers bin/pdata-cold . cold || true
 # A version runs its own binary, whatever another left in the shared data
-# directory: here a stand-in for an older version's, which draws nothing,
-# under the release zip's layout and under this checkout.
+# directory: here a stand-in for an older version's, which answers and
+# tees nothing, under the release zip's layout and under this checkout.
 rm -rf bin/pdata-old bin/pzip
 older_left() {
   case $(uname -m) in x86_64 | amd64) a=amd64 ;; aarch64 | arm64) a=arm64 ;; *) a= ;; esac
@@ -159,16 +166,15 @@ older_left() {
     cp scripts/drawer bin/pzip/scripts/ &&
     ln -s "$PWD/bin/drawer" "bin/pzip/scripts/bin/drawer-$p" || return 1
   for r in bin/pzip .; do
-    printf '{"delta":"```dot\\ndigraph{a->b}\\n```\\n","final":true,"message_id":"old-%s","index":0}' "$r" |
-      CLAUDE_PLUGIN_ROOT=$r CLAUDE_PLUGIN_DATA=bin/pdata-old DRAWER_STATE=bin/pdata-old "$r/scripts/drawer" hook |
-      grep -q displayContent || { echo "under $r the older binary drew"; return 1; }
+    hook_answers bin/pdata-old "$r" "old-$(basename "$r")" || { echo "under $r the older binary answered"; return 1; }
   done
 }
 stage "plugin: hook, older binary left" older_left || true
 # The module's door: no plugin variable in sight, as a hooks module's child
 # has none, and the checkout's binary found from where the script is. The
-# kind is the terminal's: a picture in kitty, glyphs in a pipe. A notice is
-# text too, and it is no drawing.
+# kind is the place's (elementForm): a picture outside tmux, screen, mosh
+# and a background job nobody forced, glyphs behind them, whatever stdout
+# is. A notice is text too, and it is no drawing.
 drew() {
   el=$(cat) || return 1
   printf '%s\n' "$el" | grep -q -E '"kind":"(text|image)"' &&
@@ -195,17 +201,18 @@ element_from_data() {
 }
 stage "plugin: element, git install" element_from_data || true
 
-# The pixels rung, to a file: the same cut the hook makes. Nothing gates
-# this — the picture is painted in the binary, so a box that can run the
-# laws can draw one.
-stage "png: testdata/chain.dot" ./bin/drawer -dot testdata/chain.dot -png bin/chain.png -size 100x40 || true
+# The picture, to a file: the same cut the hook makes. Nothing gates this —
+# the picture is painted in the binary, so a box that can run the laws can
+# draw one — and the second draws again in the pens the graph asked for.
+stage "png: testdata/chain.dot" ./bin/drawer -dot testdata/chain.dot -png bin/chain.png -width 100 || true
+stage "png: testdata/colour.dot" ./bin/drawer -dot testdata/colour.dot -png bin/colour.png -width 100 || true
 
-# The hook wire: recorded delta streams, replayed. `drawer -hook -hooktee`
-# writes these straight off a live session, so the corpus is not limited to
-# cases somebody thought of.
+# The hook wire: recorded delta streams, replayed through the picture the
+# hook draws in a window. `drawer -hook -hooktee` writes these straight off
+# a live session, so the corpus is not limited to cases somebody thought of.
 for f in testdata/deltas-*.jsonl; do
   n=$(basename "$f" .jsonl)
-  if out=$(./bin/drawer -deltas "$f" -size 100x40 -render cells 2>&1); then
+  if out=$(./bin/drawer -deltas "$f" -width 100 2>&1); then
     say "deltas: $n" "$out"
   else
     say "deltas: $n" "DAMAGED"; echo "$out" | head -4; fail=1

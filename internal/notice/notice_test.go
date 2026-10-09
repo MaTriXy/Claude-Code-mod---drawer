@@ -5,95 +5,73 @@ package notice
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/goccy/go-graphviz"
+	"github.com/goccy/go-graphviz/cgraph"
 	"github.com/sureffi/drawer/internal/grid"
+	"github.com/sureffi/drawer/internal/layout"
 )
 
-// Source that will not draw used to look exactly like source somebody
-// wanted to read. A window three columns too narrow and a graph with a
-// typo in it were the same picture, and neither said so.
+// A source that will not draw says why, in the room it has: the reason
+// is the error that stopped the picture, said for a reader.
 func TestAFenceThatWillNotDrawSaysWhy(t *testing.T) {
-	cases := []struct {
-		name, src   string
-		w, region   int
-		wantNumbers bool
+	for _, c := range []struct {
+		name string
+		err  error
+		want string
 	}{
-		{"too wide", "digraph { rankdir=LR; alpha -> beta -> gamma -> delta }", 26, 6, true},
-		{"will not parse", "digraph { a -> ", 90, 8, false},
-	}
-	for _, c := range cases {
-		rows := Draw(Reason(t.Context(), c.src, c.w, c.region), c.w, c.region)
+		{"a deadline", context.DeadlineExceeded, "the layout ran out of time"},
+		{"a deadline, wrapped", fmt.Errorf("cut: %w", context.Canceled), "the layout ran out of time"},
+		{"no graph", errors.New("no graph in source"), "no graph in this fence"},
+		{"the picture's own words", errors.New("3 columns is too narrow for a picture; it takes 4\nmore"), "3 columns is too narrow for a picture; it takes 4"},
+	} {
+		got := Reason(c.err)
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+		rows := Draw(got, 40, 8)
 		if rows == nil {
 			t.Fatalf("%s: nothing drawn, and the reader learns nothing", c.name)
 		}
-		if len(rows) > c.region {
-			t.Fatalf("%s: notice is %d rows in a %d-row region", c.name, len(rows), c.region)
-		}
 		for _, r := range rows {
-			if grid.Cells(r) > c.w {
-				t.Fatalf("%s: notice is %d cells wide in %d columns: %q",
-					c.name, grid.Cells(r), c.w, r)
+			if grid.Cells(r) > 40 {
+				t.Fatalf("%s: notice is %d cells wide in 40 columns: %q", c.name, grid.Cells(r), r)
 			}
 		}
-		joined := strings.Join(rows, " ")
-		if c.wantNumbers && !strings.ContainsAny(joined, "0123456789") {
-			t.Fatalf("%s: notice carries no measurement: %q", c.name, joined)
-		}
 	}
 }
 
-// A reason names a number the reader can act on, and never one smaller
-// than the room they already have. The measurement here is graphviz's
-// footprint, and the rung that failed sizes its own boxes and its own
-// gaps: where the footprint fits and the drawing still did not come out,
-// the old answer was "38 columns would draw it sideways" to a reader
-// sitting at 100.
-func TestAReasonNeverNamesLessRoomThanTheReaderHas(t *testing.T) {
-	// Five nodes, fifteen edges: graphviz places it small and the rung
-	// runs out of lanes.
-	const dense = `digraph { a->b; a->c; a->d; a->e; b->c; b->d; b->e;
-	  c->d; c->e; d->e; e->a; d->a; c->a; e->b; d->b }`
-	const width, region = 100, 40
-	got := Reason(t.Context(), dense, width, region)
-	for _, n := range numbersIn(got) {
-		if n < width && n != region {
-			t.Errorf("the reason offers %d to a reader who has %d columns: %q", n, width, got)
-		}
+// graphviz numbers a syntax error's line by what the process parsed
+// before, not by the fence: the same source says line 3 read first and
+// line 4 read after a graph that laid out, measured here, and a hook asks
+// graphviz about a fence line by line as it streams. The number goes, and
+// the words stay.
+func TestASyntaxErrorCarriesNoLineNumber(t *testing.T) {
+	const broken = "digraph {\n  a -> \n}\n"
+	door := func(src string) error {
+		return layout.Door(t.Context(), src, func(context.Context, *graphviz.Graphviz, *cgraph.Graph) error { return nil })
 	}
-}
-
-// numbersIn is every run of digits in a reason, as numbers.
-func numbersIn(s string) []int {
-	var out []int
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			continue
-		}
-		j := i
-		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
-			j++
-		}
-		n := 0
-		for _, c := range s[i:j] {
-			n = n*10 + int(c-'0')
-		}
-		out = append(out, n)
-		i = j
+	first := door(broken)
+	if err := door("digraph {\n a -> b\n}\n"); err != nil {
+		t.Fatal(err)
 	}
-	return out
-}
-
-// A deadline that ran out at the door is not a fence anybody wrote wrong.
-// The reason used to be graphviz's own error text, which said "context
-// deadline exceeded" under a heading that blamed the source.
-func TestADeadlineIsNotABadFence(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	got := Reason(ctx, "digraph { a -> b }", 90, 8)
-	if got != "the layout ran out of time" {
-		t.Fatalf("a spent context yields %q", got)
+	after := door(broken)
+	if first == nil || after == nil {
+		t.Fatal("graphviz read a graph with a dangling edge")
+	}
+	if first.Error() == after.Error() {
+		t.Logf("graphviz said %q both times; the line did not drift on this build", first)
+	}
+	a, b := Reason(first), Reason(after)
+	if a != b {
+		t.Errorf("the same source gave %q and %q", a, b)
+	}
+	if !strings.HasPrefix(a, "graphviz could not read this: syntax error") || strings.Contains(a, "line") {
+		t.Errorf("the reason is %q", a)
 	}
 }
 

@@ -1,7 +1,7 @@
 // layout.go — graphviz does the placing.
 //
 // The one door to graphviz, the scale from its inches to the terminal's
-// cells, and the `plain` layout the cells rung draws from: node centres and
+// cells, and the `plain` layout box drawing draws from: node centres and
 // sizes, edge splines as point lists. Placing boxes so edges do not cross
 // is the part that is genuinely hard and is already solved; everything
 // after that answer is derived in cell space.
@@ -97,7 +97,7 @@ type Spline struct {
 
 // Plain is one laid-out graph, as graphviz's plain format describes it:
 // how big the drawing is and everything in it, in inches with the origin
-// bottom-left. The cells rung draws from this and nothing else.
+// bottom-left. Box drawing draws from this and nothing else.
 type Plain struct {
 	W, H  float64
 	Nodes []Node
@@ -158,7 +158,7 @@ func DOT(ctx context.Context, src string, force cgraph.RankDir) (*Plain, error) 
 // doing the hard part (placing boxes so edges behave) but stops guessing
 // at typography we do not have.
 //
-// This rung draws one line, so a label's line breaks — `\n`, and the
+// Box drawing draws one line, so a label's line breaks — `\n`, and the
 // justified `\l` and `\r` — become spaces before graphviz sees it.
 var oneLine = strings.NewReplacer(`\n`, " ", `\l`, " ", `\r`, " ")
 
@@ -306,15 +306,6 @@ func splitPlain(line string) []string {
 		out = append(out, line[start:i])
 	}
 	return out
-}
-
-// Footprint is the cell box a laid-out graph occupies. Reserving and
-// drawing both ask it, of the same layout, so the two can never disagree.
-func Footprint(l *Plain) (w, h int) {
-	if l == nil || len(l.Nodes) == 0 || l.W <= 0 || l.H <= 0 {
-		return 0, 0
-	}
-	return int(l.W*CellsPerInchX) + 2, int(l.H*RowsPerInchY) + 1
 }
 
 // Complete says whether a source is a whole graph: graphviz reads it, and

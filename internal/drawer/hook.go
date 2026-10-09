@@ -130,13 +130,24 @@ func (r run) runHook(ctx context.Context) int {
 		fmt.Print("{}")
 		return 0
 	}
+	// No screen, or a background job forced to draw Images: the fence goes
+	// on exactly as it arrived, every delta of it — to the file or the pipe,
+	// or to the module — and nothing is held or written down (hookForm says
+	// why).
+	if f := r.hookForm(); f == formSource || f == formModule {
+		fmt.Print("{}")
+		return 0
+	}
 	r.sess = in.SessionID
+	if r.tty == "" {
+		r.tty = term.TTYOut()
+	}
 	cols, _ := r.probe()
 	width := hookWidth(cols)
 	// The first delta of a message is the first thing the hook hears after
 	// a theme switch; ledger.go says why, and what is repainted.
-	if in.Index == 0 && r.pickRung() == rungPixels {
-		r.repaintPictures(ctx, term.TTYOut())
+	if in.Index == 0 && r.hookForm() == formPicture {
+		r.repaintPictures(ctx, r.tty)
 	}
 	st, done := takeTurn(in.MessageID, in.Index, turnPatience)
 	defer done()
@@ -162,19 +173,26 @@ func (r run) runHook(ctx context.Context) int {
 
 // sessionContext is what a model should know at the start of a session, for a
 // SessionStart hook to hand it: that a ```dot fence in a reply is drawn in
-// place, and what this terminal's rung can draw, which is what a graph
-// should be written for. Without it a model that has never heard of the
-// hook writes mermaid, or boxes out of hyphens, and neither is a picture.
+// place, and what this place draws it as, which is what a graph should be
+// written for. Without it a model that has never heard of the hook writes
+// mermaid, or boxes out of hyphens, and neither is a picture. Where the
+// hook leaves the fence to the module, the module's form is the one that
+// draws it; where there is no screen, nothing draws it, and the line says
+// the fence stays DOT.
 func (r run) sessionContext() string {
-	r.probe()
-	var can string
-	switch r.pickRung() {
-	case rungPixels:
-		can = "as graphviz's own picture, so everything dot draws, draws"
-	default:
-		can = "in box-drawing glyphs, in the colours the graph asks for: clusters, node shapes, records, multi-line labels, edge labels and dashed or heavy edges all draw; HTML labels print their markup, and a filled node draws its outline, not a block of paint"
+	how := r.hookForm()
+	if how == formModule {
+		how = r.elementForm()
 	}
-	return "drawer: a ```dot fence in a reply is drawn in place, " + can +
-		". For any diagram, write graphviz DOT in a ```dot fence, not mermaid and not ASCII art. " +
-		"Up to about a dozen nodes it draws as written; past that it goes top-down and tall.\n"
+	const write = "For any diagram, write graphviz DOT in a ```dot fence, not mermaid and not ASCII art."
+	const shape = " Up to about a dozen nodes it draws as written; past that it goes top-down and tall."
+	switch how {
+	case formPicture:
+		return "drawer: a ```dot fence in a reply is drawn in place, as graphviz's own picture, so everything dot draws, draws. " + write + shape + "\n"
+	case formGlyphs:
+		return "drawer: a ```dot fence in a reply is drawn in place, in box-drawing glyphs, in the colours the graph asks for: " +
+			"clusters, node shapes, records, multi-line labels, edge labels and dashed or heavy edges all draw; " +
+			"HTML labels print their markup, and a filled node draws its outline, not a block of paint. " + write + shape + "\n"
+	}
+	return "drawer: a ```dot fence in a reply stays as DOT here, for this session's output is not a terminal. " + write + "\n"
 }

@@ -15,16 +15,23 @@ import (
 	"time"
 
 	"github.com/sureffi/drawer/internal/fence"
+	"github.com/sureffi/drawer/internal/pixel"
+	"github.com/sureffi/drawer/internal/term"
 )
 
-// drawAt is Draw's emit bound to a width, in the cells rung: what the
-// transducer laws hand stream.
-func drawAt(ctx context.Context, w int) func(string, int) []string {
-	r := run{rung: rungCells, theme: &inForce{}}
+// drawAt is the hook's emit bound to a width, on the picture path with a
+// stand-in for the terminal (pictureAt): what the transducer laws hand
+// stream.
+func drawAt(t *testing.T, w int) func(string, int) []string {
+	t.Helper()
+	r, _ := pictureAt(t)
 	return func(src string, indent int) []string {
-		return r.drawBlock(ctx, src, w-indent)
+		return r.drawBlock(t.Context(), src, w-indent)
 	}
 }
+
+// drawn says a picture is in the text: its placeholder cells.
+func drawn(s string) bool { return strings.ContainsRune(s, pixel.PlaceholderRune) }
 
 // The hook may replace a fence. It may not touch a byte outside one, and
 // prose that merely mentions a fence is prose.
@@ -43,7 +50,7 @@ func TestProseSurvivesTheHookWire(t *testing.T) {
 		if end > len(in) {
 			end = len(in)
 		}
-		b.WriteString(fence.Stream(t.Context(), in[i:end], end == len(in), &st, drawAt(t.Context(), 100)))
+		b.WriteString(fence.Stream(t.Context(), in[i:end], end == len(in), &st, drawAt(t, 100)))
 	}
 	if got := b.String(); got != in {
 		t.Errorf("hook wire damaged prose:\n in: %q\nout: %q", in, got)
@@ -66,7 +73,7 @@ func TestDeltaBoundariesAreNotLineBreaks(t *testing.T) {
 			if end > len(in) {
 				end = len(in)
 			}
-			b.WriteString(fence.Stream(t.Context(), in[i:end], end == len(in), &st, drawAt(t.Context(), 100)))
+			b.WriteString(fence.Stream(t.Context(), in[i:end], end == len(in), &st, drawAt(t, 100)))
 		}
 		if got := b.String(); got != in {
 			t.Errorf("chunk %d: text was rebuilt rather than passed through:\n in: %q\nout: %q",
@@ -90,10 +97,10 @@ func TestFenceDrawsAcrossEitherSplit(t *testing.T) {
 		var st fence.State
 		var shown strings.Builder
 		for j, d := range deltas {
-			shown.WriteString(fence.Stream(t.Context(), d, j == len(deltas)-1, &st, drawAt(t.Context(), 90)))
+			shown.WriteString(fence.Stream(t.Context(), d, j == len(deltas)-1, &st, drawAt(t, 90)))
 		}
 		out := shown.String()
-		if !strings.Contains(out, "▶") {
+		if !drawn(out) {
 			t.Fatalf("split %d drew nothing:\n%s", i, out)
 		}
 		if strings.Contains(out, src) || !strings.HasPrefix(out, fenceOpen+"\n") {
@@ -115,7 +122,7 @@ func TestAQuotedFenceIsText(t *testing.T) {
 	var b strings.Builder
 	for i := 0; i < len(in); i += 7 {
 		end := min(i+7, len(in))
-		b.WriteString(fence.Stream(t.Context(), in[i:end], end == len(in), &st, drawAt(t.Context(), 100)))
+		b.WriteString(fence.Stream(t.Context(), in[i:end], end == len(in), &st, drawAt(t, 100)))
 	}
 	if got := b.String(); got != in {
 		t.Errorf("a quoted fence was touched:\n in: %q\nout: %q", in, got)
@@ -134,7 +141,7 @@ func TestAFenceUnderAListItemDraws(t *testing.T) {
 	gotIndent := -1
 	out := fence.Stream(t.Context(), in, true, &st, func(src string, indent int) []string {
 		gotIndent = indent
-		return drawAt(t.Context(), 100)(src, indent)
+		return drawAt(t, 100)(src, indent)
 	})
 	if !strings.HasPrefix(out, "- the flow:\n\n") || !strings.HasSuffix(out, "\n\n- done\n") {
 		t.Fatalf("prose around the fence damaged:\n%q", out)
@@ -147,7 +154,7 @@ func TestAFenceUnderAListItemDraws(t *testing.T) {
 	if len(rows) < 3 || strings.TrimSpace(rows[0]) != fenceOpen || strings.TrimSpace(rows[len(rows)-1]) != fenceTick {
 		t.Fatalf("the fence was not replaced by a drawn one:\n%q", block)
 	}
-	if !strings.Contains(block, "▶") {
+	if !drawn(block) {
 		t.Fatalf("nothing drawn:\n%s", block)
 	}
 	for _, r := range rows {
@@ -183,11 +190,11 @@ func TestOnlyGraphsAreDrawn(t *testing.T) {
 	}
 	for _, c := range cases {
 		var st fence.State
-		out := fence.Stream(t.Context(), c.in, true, &st, drawAt(t.Context(), 100))
+		out := fence.Stream(t.Context(), c.in, true, &st, drawAt(t, 100))
 		if st.InFence || st.Foreign || st.PendingClose || st.Buf != "" {
 			t.Errorf("%s: state left behind: %+v", c.name, st)
 		}
-		if c.drawn && !strings.Contains(out, "╭") {
+		if c.drawn && !drawn(out) {
 			t.Errorf("%s: not drawn:\n%q", c.name, out)
 		}
 		if !c.drawn && out != c.in {
@@ -202,20 +209,20 @@ func TestOnlyGraphsAreDrawn(t *testing.T) {
 // first line, which is where the decision lives.
 func TestAForeignFenceIsNotHeld(t *testing.T) {
 	var st fence.State
-	if got := fence.Stream(t.Context(), "```python\nx = 1\n", false, &st, drawAt(t.Context(), 100)); got != "```python\nx = 1\n" {
+	if got := fence.Stream(t.Context(), "```python\nx = 1\n", false, &st, drawAt(t, 100)); got != "```python\nx = 1\n" {
 		t.Errorf("a labelled fence was held: %q", got)
 	}
-	if got := fence.Stream(t.Context(), "y = 2\n```\nafter\n", true, &st, drawAt(t.Context(), 100)); got != "y = 2\n```\nafter\n" {
+	if got := fence.Stream(t.Context(), "y = 2\n```\nafter\n", true, &st, drawAt(t, 100)); got != "y = 2\n```\nafter\n" {
 		t.Errorf("the rest of it was touched: %q", got)
 	}
 	st = fence.State{}
-	if got := fence.Stream(t.Context(), "```\n", false, &st, drawAt(t.Context(), 100)); got != "" {
+	if got := fence.Stream(t.Context(), "```\n", false, &st, drawAt(t, 100)); got != "" {
 		t.Errorf("an unlabelled fence was let go before its first line: %q", got)
 	}
-	if got := fence.Stream(t.Context(), "some text\n", false, &st, drawAt(t.Context(), 100)); got != "```\nsome text\n" {
+	if got := fence.Stream(t.Context(), "some text\n", false, &st, drawAt(t, 100)); got != "```\nsome text\n" {
 		t.Errorf("an unlabelled fence with prose in it was held past its first line: %q", got)
 	}
-	if got := fence.Stream(t.Context(), "```\n", true, &st, drawAt(t.Context(), 100)); got != "```\n" {
+	if got := fence.Stream(t.Context(), "```\n", true, &st, drawAt(t, 100)); got != "```\n" {
 		t.Errorf("its closer was touched: %q", got)
 	}
 	if st.InFence || st.Foreign || st.PendingClose || st.Buf != "" {
@@ -230,8 +237,8 @@ func TestAForeignFenceIsNotHeld(t *testing.T) {
 func TestHeldTextIsNeverLost(t *testing.T) {
 	var st fence.State
 	var shown strings.Builder
-	shown.WriteString(fence.Stream(t.Context(), "```dot\ndigraph { a -> ", false, &st, drawAt(t.Context(), 90)))
-	shown.WriteString(fence.Stream(t.Context(), "b", true, &st, drawAt(t.Context(), 90)))
+	shown.WriteString(fence.Stream(t.Context(), "```dot\ndigraph { a -> ", false, &st, drawAt(t, 90)))
+	shown.WriteString(fence.Stream(t.Context(), "b", true, &st, drawAt(t, 90)))
 	out := shown.String()
 	for _, want := range []string{"```dot", "digraph { a -> ", "b"} {
 		if !strings.Contains(out, want) {
@@ -249,11 +256,11 @@ func TestHeldTextIsNeverLost(t *testing.T) {
 func TestProseAroundAFenceSurvivesTheHook(t *testing.T) {
 	var st fence.State
 	in := "Before.\n\n```dot\ndigraph { x -> y }\n```\n\nAfter."
-	out := fence.Stream(t.Context(), in, true, &st, drawAt(t.Context(), 90))
+	out := fence.Stream(t.Context(), in, true, &st, drawAt(t, 90))
 	if !strings.HasPrefix(out, "Before.") || !strings.HasSuffix(out, "After.") {
 		t.Fatalf("prose damaged:\n%q", out)
 	}
-	if !strings.ContainsAny(out, "▶▼") {
+	if !drawn(out) {
 		t.Fatalf("fence was not drawn:\n%q", out)
 	}
 }
@@ -312,10 +319,7 @@ func TestHookDeltasTakeTurns(t *testing.T) {
 // is — not slow, stopped — and it is what a hook has to stay quick against,
 // because CC is not painting while this process thinks.
 //
-// The PATH is the stub's own directory and nothing else, and there is no
-// terminal behind this process to answer with a cell size, so the pixels
-// rung fails open to the glyphs — and the glyphs are the drawing this law
-// counts.
+// The PATH is the stub's own directory and nothing else.
 func wedgedTmux(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
@@ -337,41 +341,62 @@ func wedgedTmux(t *testing.T) {
 // carries the answer.
 //
 // It used to ask again for every predicate that wanted to know whether the
-// terminal draws placeholder cells: once for the run, once for the rung,
+// terminal draws placeholder cells: once for the run, once for the drawing,
 // once for the repaint, and twice more for every fence in the delta. Each
 // of those was a fork, a socket, and — against a tmux that has stopped
 // answering — two seconds of the ten the whole delta has to draw in.
 // Measured on the rig: 7.5 s on the pixels path, and with twenty fences,
 // three of them came back as "ran out of time" notices because tmux had
-// spent the layout's budget.
+// spent the layout's budget. The pixels path asks the same server about
+// passthrough besides, and that was two seconds more before any layout
+// (measured, this law at a tty: the first fence done at 4.0 s); a server
+// the walk had no answer from is not asked again.
 //
-// Four fences in one delta, against a tmux that never answers: one
-// two-second question, four drawings, none of them a notice. The bound is
-// six seconds against the two this costs, because a loaded CI box is not a
+// Four fences in one delta, against a tmux that never answers, where
+// claude's stdout is not the terminal and where it is the terminal in a
+// tmux pane: one two-second question, four answers. With no terminal they
+// are the fences as they came. At the terminal the wire is closed, so each
+// is a notice over its source that says so, and no picture is written.
+// The bound is three and a half seconds against the two this costs, under
+// the four a second question makes, because a loaded CI box is not a
 // stopwatch.
 func TestATmuxThatNeverAnswersIsAskedOnce(t *testing.T) {
-	wedgedTmux(t)
-	ctx, cancel := context.WithTimeout(t.Context(), layoutTimeout)
-	defer cancel()
-	start := time.Now()
-	r := newRun(ctx, rungPixels, "", &inForce{})
-	var st fence.State
-	var b strings.Builder
-	for i := 0; i < 4; i++ {
-		src := "```dot\ndigraph{ a" + string(rune('0'+i)) + " -> b }\n```\n"
-		b.WriteString(fence.Stream(ctx, src, i == 3, &st, func(src string, indent int) []string {
-			return r.drawBlock(ctx, src, 100-indent)
-		}))
-	}
-	if d := time.Since(start); d > 6*time.Second {
-		t.Errorf("four fences took %v against a tmux that never answered", d)
-	}
-	out := b.String()
-	if n := strings.Count(out, "\n```\n"); n != 4 {
-		t.Errorf("%d fences came back, want 4:\n%s", n, out)
-	}
-	if strings.Contains(out, "no diagram") || strings.Contains(out, "digraph") {
-		t.Errorf("a fence came back as a notice over its own source:\n%s", out)
+	for _, at := range []place{{}, {tty: true, tmux: true}} {
+		wedgedTmux(t)
+		t.Setenv("HOME", t.TempDir())
+		standAt(t, at)
+		ctx, cancel := context.WithTimeout(t.Context(), layoutTimeout)
+		start := time.Now()
+		r := newRun(ctx, "", &inForce{})
+		var st fence.State
+		var in, b strings.Builder
+		for i := 0; i < 4; i++ {
+			src := "```dot\ndigraph{ a" + string(rune('0'+i)) + " -> b }\n```\n"
+			in.WriteString(src)
+			b.WriteString(fence.Stream(ctx, src, i == 3, &st, func(src string, indent int) []string {
+				return r.drawBlock(ctx, src, 100-indent)
+			}))
+		}
+		cancel()
+		if d := time.Since(start); d > 3500*time.Millisecond {
+			t.Errorf("%+v: four fences took %v against a tmux that never answered", at, d)
+		}
+		out := b.String()
+		if strings.ContainsRune(out, pixel.PlaceholderRune) {
+			t.Errorf("%+v: a picture went out through a tmux that never answered", at)
+		}
+		if !at.tty {
+			if out != in.String() {
+				t.Errorf("%+v: the fences did not come back as they came:\n%s", at, out)
+			}
+			continue
+		}
+		if n := strings.Count(out, fenceOpen+"\n"); n != 4 {
+			t.Errorf("%+v: %d fences came back drawn, want 4:\n%s", at, n, out)
+		}
+		if n := strings.Count(strings.Join(strings.Fields(out), " "), "tmux will not pass a picture"); n != 4 {
+			t.Errorf("%+v: %d notices say the wire is closed, want 4:\n%s", at, n, out)
+		}
 	}
 }
 
@@ -452,7 +477,7 @@ func TestThePaintedFixtureCarriesThePaintedSource(t *testing.T) {
 // refuses it however well the rest is drawn.
 func TestTheOracleRefusesAFenceMarkerInsideADrawnBlock(t *testing.T) {
 	src := "digraph { a -> b }"
-	good := strings.Join(drawAt(t.Context(), 90)(src, 0), "\n")
+	good := strings.Join(drawAt(t, 90)(src, 0), "\n")
 	if err := checkDrawn(good, src, 90); err != nil {
 		t.Fatalf("a clean drawing was refused: %v\n%s", err, good)
 	}
@@ -460,5 +485,166 @@ func TestTheOracleRefusesAFenceMarkerInsideADrawnBlock(t *testing.T) {
 	stray := strings.Join(append(rows[:len(rows)-1:len(rows)-1], "```// the end", fenceTick), "\n")
 	if checkDrawn(stray, src, 90) == nil {
 		t.Errorf("a block with a fence marker inside it passed:\n%s", stray)
+	}
+}
+
+// The stream and the whole reply draw one picture under two names where
+// the stream was handed fewer lines of the same graph: the oracle compares
+// their cells with the names set aside. Two cuts of another size, or the
+// same name on another block, are still told apart.
+func TestTheOracleSetsAPicturesNameAside(t *testing.T) {
+	block := func(id uint32, cols, rows int) string {
+		return strings.Join(fenced(pixel.PlaceholderRows(id, cols, rows)), "\n")
+	}
+	a, b := pixel.ImageID("digraph { a -> b }", 12, 3), pixel.ImageID("digraph { a -> b }\n// the end", 12, 3)
+	if a == b {
+		t.Fatal("two sources hashed to one id; the law reads nothing")
+	}
+	if !sameCut(block(a, 12, 3), block(b, 12, 3)) {
+		t.Error("one cut under two names reads as two pictures")
+	}
+	if sameCut(block(a, 12, 3), block(a, 12, 4)) || sameCut(block(a, 12, 3), block(a, 11, 3)) {
+		t.Error("two cuts under one name read as one picture")
+	}
+	if sameCut("prose\n"+block(a, 12, 3), "prose.\n"+block(b, 12, 3)) {
+		t.Error("prose around a picture is set aside with its name")
+	}
+}
+
+// What is painted in the cells is compared too, byte for byte: two graphs
+// that lay out to the same cut are two pictures, and one graph handed
+// over with a comment after it is the same picture. The pictures are read
+// back off the pipe the replay draws down.
+func TestTheOracleComparesWhatIsPainted(t *testing.T) {
+	r, _ := pictureAt(t)
+	draw := func(src string) (string, [][]byte) {
+		var block string
+		pics, err := r.painted(func() { block = strings.Join(r.drawBlock(t.Context(), src, 90), "\n") })
+		if err != nil || len(pics) != 1 {
+			t.Fatalf("%q: %d pictures read back, %v", src, len(pics), err)
+		}
+		return block, pics
+	}
+	cut, one := draw("digraph { rankdir=LR; parse -> grid -> paint -> glass }")
+	swappedCut, swapped := draw("digraph { rankdir=LR; glass -> grid -> paint -> parse }")
+	_, commented := draw("digraph { rankdir=LR; parse -> grid -> paint -> glass }\n// the end\n")
+	if !sameCut(cut, swappedCut) {
+		t.Fatal("the two graphs cut to two sizes; the law reads nothing")
+	}
+	if _, same := samePictures(one, swapped); same {
+		t.Error("two graphs painted in one cut read as one picture")
+	}
+	if _, same := samePictures(one, commented); !same {
+		t.Error("one graph with a comment after it read as another picture")
+	}
+	if i, same := samePictures(one, append(one, one[0])); same || i != 1 {
+		t.Errorf("one picture more read as the same pictures (%d, %v)", i, same)
+	}
+}
+
+// hookOnce is one -hook process: the payload on stdin, what it printed.
+func hookOnce(t *testing.T, r run, in hookIn) string {
+	t.Helper()
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.CreateTemp(t.TempDir(), "stdin-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Write(raw)
+	f.Seek(0, 0)
+	was := os.Stdin
+	os.Stdin = f
+	defer func() { os.Stdin = was; f.Close() }()
+	out := captured(t)
+	if code := r.runHook(t.Context()); code != 0 {
+		t.Fatalf("-hook exited %d", code)
+	}
+	return out()
+}
+
+// A forced background job's hook hands every delta back as it arrived —
+// {} is "display the original" — the fence's opening, its body and its
+// close alike, and keeps no state behind: the module draws that fence as
+// Claude Code's Image, which Claude Code sends again on a fresh attach,
+// and it can only draw a fence that reached it whole. Whoever watches the
+// job, and however that changes between two deltas — each delta is a
+// process that reads the viewers again — every delta is left: a delta
+// held and then one left would drop the held text. `claude -p` into a
+// pipe is handed every delta back the same way. The same deltas in a
+// window are held and drawn as a picture, which is the contrast that says
+// the first two read anything.
+func TestAForcedBackgroundJobsHookLeavesEveryDelta(t *testing.T) {
+	window, tty := pictureAt(t)
+	state := t.TempDir()
+	t.Setenv("DRAWER_STATE", state)
+	deltas := []string{"see:\n```dot\n", "digraph { a -> b }\n", "```\n"}
+	behind, nobody, direct := term.ViewBehind, term.ViewNobody, term.ViewDirect
+	for _, c := range []struct {
+		name  string
+		at    place
+		views []term.View
+	}{
+		{"a forced background job", place{tty: true, bg: true, forced: true}, nil},
+		{"a forced background job, a viewer behind tmux leaving mid-fence", place{tty: true, bg: true, forced: true}, []term.View{behind, behind, nobody}},
+		{"a forced background job, a viewer behind tmux arriving mid-fence", place{tty: true, bg: true, forced: true}, []term.View{nobody, direct, behind}},
+		{"claude -p into a pipe", place{}, nil},
+	} {
+		for i, d := range deltas {
+			left := run{at: c.at, theme: &inForce{}}
+			if c.views != nil {
+				left.at.watch = c.views[i]
+			}
+			if got := hookOnce(t, left, hookIn{Delta: d, Final: i == len(deltas)-1, MessageID: "left", Index: i, SessionID: "s"}); got != "{}" {
+				t.Errorf("%s: delta %d came back as %q, want {}", c.name, i, got)
+			}
+		}
+		if left, _ := os.ReadDir(state); len(left) != 0 {
+			t.Errorf("%s: the hook left state behind for a fence it does not draw: %v", c.name, left)
+		}
+	}
+	var shown strings.Builder
+	for i, d := range deltas {
+		got := hookOnce(t, window, hookIn{Delta: d, Final: i == len(deltas)-1, MessageID: "window", Index: i, SessionID: "s"})
+		if got == "{}" {
+			shown.WriteString(d)
+			continue
+		}
+		var out hookOut
+		if err := json.Unmarshal([]byte(got), &out); err != nil {
+			t.Fatalf("delta %d: %v: %q", i, err, got)
+		}
+		shown.WriteString(out.Specific.DisplayContent)
+	}
+	if !drawn(shown.String()) || strings.Contains(shown.String(), "digraph") {
+		t.Errorf("the same fence in a window was not drawn:\n%s", shown.String())
+	}
+	if sent, _ := os.ReadFile(tty); len(sent) == 0 {
+		t.Error("the window's picture went nowhere")
+	}
+}
+
+// The line a model is handed says what the fence will be: where the hook
+// leaves it to the module, the module's drawing, which is a picture in a
+// forced job and glyphs in a forced job under tmux; where there is no
+// screen, that the fence stays DOT.
+func TestTheContextLineSaysWhatWillDraw(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		at   place
+		says string
+	}{
+		{"a window", place{tty: true}, "graphviz's own picture"},
+		{"claude -p > file", place{}, "stays as DOT"},
+		{"mosh", place{tty: true, mosh: true}, "box-drawing glyphs"},
+		{"a forced background job", place{tty: true, bg: true, forced: true}, "graphviz's own picture"},
+		{"a forced background job under tmux", place{tty: true, tmux: true, bg: true, forced: true}, "box-drawing glyphs"},
+	} {
+		line := (run{at: c.at}).sessionContext()
+		if !strings.Contains(line, c.says) || !strings.HasPrefix(line, "drawer: a ```dot fence in a reply ") {
+			t.Errorf("%s: the line does not say %q:\n%s", c.name, c.says, line)
+		}
 	}
 }

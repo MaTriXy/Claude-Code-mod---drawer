@@ -15,8 +15,9 @@
 // go through CC's display wire as they always did; a cursor move or a colour
 // inside the wrap would be tmux's screen being written behind tmux's back.
 //
-// The fact that there is a tmux at all is term's — this file is the bytes,
-// and the two questions and one write that decide whether they get through.
+// That there is a tmux at all, and how many, is term's — this file is the
+// bytes, and the two questions and one write a level that decide whether
+// they get through.
 
 package pixel
 
@@ -25,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,13 +38,20 @@ import (
 // multiplexer", and every method here reads that as nothing to do, so a
 // caller has one path whether or not tmux is in the way.
 //
+// A tmux inside a tmux is a chain: this one is the innermost, the server
+// claude's pane is on, and outer is the server its client runs in, out to
+// the terminal. Socket and Pane are always the innermost level's, which is
+// the pane claude is in and the one -doctor reports.
+//
 // What this process asked, found and did about passthrough is kept here,
-// because none of it can change under a process that is the only one
-// writing it: one hook draws a picture and may repaint a whole ledger of
-// them, and each of those used to fork a tmux to ask the same questions
-// over again and write the same line into the tee.
+// one level a value, because none of it can change under a process that is
+// the only one writing it: one hook draws a picture and may repaint a
+// whole ledger of them, and each of those used to fork a tmux to ask the
+// same questions over again and write the same line into the tee.
 type Tmux struct {
 	Socket, Pane string
+
+	outer *Tmux // the tmux this one's client runs in; nil where that is the terminal
 
 	asked bool   // whether this process has run `show -A` yet
 	was   string // the value in force it said
@@ -52,38 +61,62 @@ type Tmux struct {
 	own      string // what the pane itself was set to, nothing inherited
 	ownErr   error
 
-	tried  bool  // whether this process has tried to set it
-	setErr error // and how that went
+	tried  bool   // whether this process has tried to set it
+	set    string // the value it set: all, or on where this tmux has no all
+	setErr error  // or why neither was set
+	allErr error  // why all was refused, where on was set in its place
 
-	noted bool // whether the tee already has this process's note
+	noted bool // whether the tee already has this level's note
 }
 
 // errNoPane is a tmux this process cannot name a pane in. TMUX_PANE is set
 // in every pane tmux owns, but a shell that inherited TMUX and not it — a
 // tmux run from a script, a login shell started by hand inside one — leaves
-// TMUX set and the pane unknown. Measured: `tmux set -p -t "" allow-passthrough
-// on` does not fail there, it lands on whatever pane tmux happens to pick,
-// and it picked one in another session. So an unnamed pane is an error and
-// not an empty answer: this is somebody else's tmux, and the one write
-// drawer makes in it goes to the pane claude is in or to no pane at all.
-var errNoPane = errors.New("TMUX_PANE names no pane to ask about")
+// TMUX set and the pane unknown, and term looks for it by claude's tty
+// before it gives up. Measured: `tmux set -p -t "" allow-passthrough on`
+// does not fail, it lands on whatever pane tmux happens to pick, and it
+// picked one in another session. So an unnamed pane is an error and not an
+// empty answer: this is somebody else's tmux, and the one write drawer
+// makes in it goes to the pane claude is in or to no pane at all.
+var errNoPane = errors.New("neither TMUX_PANE nor the tty names a pane to ask about")
 
-// Multiplexer is the tmux this process is under, or nil.
+// Multiplexer is the tmux this process is under, or nil: every level the
+// walk behind term.Name found, innermost first. A server the walk had no
+// answer from is taken as asked already, with that for its answer: a
+// closed wire, and no second wait on it.
 func Multiplexer() *Tmux {
-	if !term.Tmux() {
-		return nil
+	levels := term.Levels()
+	var t *Tmux
+	for i := len(levels) - 1; i >= 0; i-- {
+		t = &Tmux{Socket: levels[i].Socket, Pane: levels[i].Pane, outer: t}
+		if err := term.Unanswered(levels[i].Socket); err != nil {
+			t.asked, t.err = true, fmt.Errorf("it did not answer the question that named the terminal: %w", err)
+		}
 	}
-	return &Tmux{Socket: term.TmuxSocket(), Pane: term.TmuxPane()}
+	return t
 }
 
-// wrap puts an escape inside tmux's passthrough. Doubling ESC is not
-// decoration: tmux ends the passthrough at the first ESC it finds, so a
-// single one would truncate the picture to its own first byte.
-func (t *Tmux) wrap(esc string) string {
-	if t == nil {
-		return esc
+// Depth is how many tmux a picture crosses: one, or one a level of a tmux
+// inside a tmux. Zero where there is none.
+func (t *Tmux) Depth() int {
+	n := 0
+	for ; t != nil; t = t.outer {
+		n++
 	}
-	return "\x1bPtmux;" + strings.ReplaceAll(esc, "\x1b", "\x1b\x1b") + "\x1b\\"
+	return n
+}
+
+// wrap puts an escape inside tmux's passthrough, once per level: this
+// tmux's wrap first, the outer's around it, because the outer tmux is the
+// one that reads the bytes first. Doubling ESC is not decoration: tmux
+// ends the passthrough at the first ESC it finds, so a single one would
+// truncate the picture to its own first byte — and each level doubles what
+// the level inside it already doubled.
+func (t *Tmux) wrap(esc string) string {
+	for ; t != nil; t = t.outer {
+		esc = "\x1bPtmux;" + strings.ReplaceAll(esc, "\x1b", "\x1b\x1b") + "\x1b\\"
+	}
+	return esc
 }
 
 // tmuxTimeout bounds a call to somebody else's tmux. It answers in
@@ -130,100 +163,183 @@ func (t *Tmux) Passthrough(ctx context.Context) (string, error) {
 	return t.was, t.err
 }
 
-// Allow turns the pane's passthrough on where it is not on already,
-// because tmux drops a passthrough nobody allowed and the picture is then
-// simply gone — no error, no cells missing, nothing to see. Two answers:
-// what it found and did, for the tee, and whether an escape can get
-// through afterwards. False is the fail-open signal the rung above needs:
-// a wire this one knows is closed is a wire to draw glyphs down instead of
-// leaving a reader eight blank rows.
+// Allow makes every level's pane forward a picture, because tmux drops a
+// passthrough nobody allowed and the picture is then simply gone — no
+// error, no cells missing, nothing to see. Two answers: what it found and
+// did, for the tee, and whether an escape can get through afterwards.
+// False is the answer the caller needs: a wire this one knows is closed is
+// a graph to put a notice over instead of leaving a reader eight blank
+// rows.
+//
+// The levels are asked innermost first, and the first closed one ends it:
+// a picture the inner tmux drops never reaches the outer one, and there is
+// nothing to ask the outer about it.
+func (t *Tmux) Allow(ctx context.Context) (string, bool) {
+	var notes []string
+	for l, n := t, 1; l != nil; l, n = l.outer, n+1 {
+		who := "tmux"
+		if n > 1 {
+			who = "tmux, level " + strconv.Itoa(n) + " out"
+		}
+		note, through := l.allowHere(ctx, who)
+		if note != "" {
+			notes = append(notes, note)
+		}
+		if !through {
+			return strings.Join(notes, "; "), false
+		}
+	}
+	return strings.Join(notes, "; "), true
+}
+
+// allowHere is Allow for one level: one server, one pane. who is how its
+// note names the level, so a note from the tmux outside says it is.
 //
 // Pane-scoped, on purpose and without an option to do otherwise: this is
 // somebody else's tmux and drawer is a guest in it. The change reaches the
-// pane claude is running in and no other, it is never written to a file,
-// the server's own setting is left where it was, and it dies with the pane.
+// pane claude (or the tmux claude is in) is running in and no other, it is
+// never written to a file, the server's own setting is left where it was,
+// and it dies with the pane.
 //
-// The policy, in three sentences. The value in force says whether an escape
-// gets through, and "on" and "all" both say yes — "all" is the more
-// permissive of the two, not the lesser, so a pane already sitting on it is
-// left exactly as it is. Anything else is asked again without -A, which
-// answers with what this pane itself was set to and nothing inherited from
-// the server. Only a pane with no value of its own is written to, and what
-// it is written is "on": a pane carrying any value at all — "off" from a
-// reader who said no here, or a word this version of tmux spells and this
-// one does not know — is left exactly where it is, which makes it a closed
-// wire and draws the graph in glyphs.
+// The value it wants is "all", and "on" is not enough. On "on" tmux
+// forwards a passthrough only from a pane that is on screen: measured
+// 2026-10-08, tmux 3.7c, kitty 0.48.2, a picture sent while its pane's
+// window was not the current one left a blank box for good — the bytes
+// kitty read held not one byte of it — and the same picture on "all" drew
+// when the window came back, through one tmux and through two. A hook
+// draws while claude streams, and a reader who switched windows while it
+// streamed is the ordinary case.
+//
+// tmux 3.3 and 3.3a have the option and no "all": it is on or off there,
+// and "all" is refused as a bad value. Measured 2026-10-08, tmux 3.3a
+// built from the release tarball, -f /dev/null: `set -p allow-passthrough
+// all` exits 1 with "bad value: all" and `set ... on` exits 0. So where all
+// is refused as a bad value, on is set in its place, and the picture
+// crosses while its pane is on screen. Whether 3.3a drops one sent while
+// it is not is not measured.
+//
+// The policy, as a table. In force is `show -A`, own is `show` without it:
+//
+//	in force          own             done                    through
+//	all               any             nothing                 yes
+//	no such option    -               nothing                 yes (tmux < 3.3)
+//	cannot be asked   -               nothing                 no
+//	on                unset or on     set -p all, or on       yes, set or not
+//	off, or any word  unset           set -p all, or on       yes if a set took
+//	any               off, any word   nothing                 no
+//
+// A pane's own "on" is written over and nothing else of the pane's own is.
+// "on" is a yes to passthrough, and "all" is that same yes for the
+// moments the pane is not on screen; drawer 0.4 wrote "on" into the pane
+// claude was in, so most panes carrying it are carrying drawer's own word.
+// "off" is a reader who said no here, and a word this tmux spells and this
+// binary does not know is still a value somebody set: both are left
+// exactly where they are, which makes the wire closed and the graph a
+// notice over its source.
+//
+// tmux before 3.3 has no allow-passthrough and forwards a passthrough
+// without being asked to; it says "invalid option" (3.0 to 3.2) or
+// "unknown option" to the question, and that answer is an open wire and
+// not an error. Not measured: no tmux older than 3.3a has been run here,
+// and whether one forwards from a pane that is not on screen is unknown.
 //
 // The note is empty where it was already through and there was nothing to
 // do, because a note about nothing is noise — and it is written once
 // whatever happened, because a hook draws a picture and may repaint a
 // ledger of them behind it, and the tee is a fixture a replay reads and
 // not a log.
-func (t *Tmux) Allow(ctx context.Context) (string, bool) {
-	if t == nil {
-		return "", true
-	}
+func (t *Tmux) allowHere(ctx context.Context, who string) (string, bool) {
 	pane := t.paneIn()
 	was, err := t.Passthrough(ctx)
 	if err != nil {
+		if NoOption(err) {
+			return "", true
+		}
 		// A tmux nobody could ask is a wire nobody can post a picture
 		// through. It read as open once — run() gave back the same empty
 		// string for "exited 0, said nothing" and for "never ran at all",
 		// and a box with no tmux on the PATH went out expecting pixels
 		// that had nowhere to come from.
-		return t.note("tmux: allow-passthrough could not be asked about" + pane +
+		return t.note(who + ": allow-passthrough could not be asked about" + pane +
 			": " + reason(err)), false
 	}
-	if was == "on" || was == "all" {
+	if was == "all" {
 		return "", true
 	}
 	own, err := t.PaneOption(ctx)
 	if err != nil {
-		return t.note("tmux: allow-passthrough is " + Quoted(was) + pane +
+		return t.note(who + ": allow-passthrough is " + Quoted(was) + pane +
 			" and this pane's own value could not be read: " + reason(err)), false
 	}
-	if own != "" {
-		// Not only "off": the sentence above says a pane with no value of
-		// its own, and a value nobody here recognises is still a value
-		// somebody set. Overwriting one drawer cannot read is the same
-		// trespass as overwriting one it can.
-		return t.note("tmux: allow-passthrough is " + own + pane +
+	if own != "" && own != "on" {
+		return t.note(who + ": allow-passthrough is " + own + pane +
 			", set there and not inherited from the server: drawer leaves a pane's" +
-			" own value alone and draws in glyphs"), false
+			" own value alone and draws no picture here"), false
 	}
 	if !t.tried {
-		t.setErr, t.tried = t.allow(ctx), true
+		t.set, t.allErr, t.setErr = t.allow(ctx)
+		t.tried = true
 	}
-	if t.setErr != nil {
-		return t.note("tmux: allow-passthrough is " + Quoted(was) + pane +
+	switch {
+	case t.setErr != nil && was == "on":
+		// "on" still forwards a picture from a pane on screen, which
+		// is the pane a reader is watching claude stream in.
+		return t.note(who + ": allow-passthrough is on" + pane +
+			" and would not be set to all: " + reason(t.setErr) +
+			"; a picture drawn while this pane is not on screen is lost"), true
+	case t.setErr != nil:
+		return t.note(who + ": allow-passthrough is " + Quoted(was) + pane +
 			" and would not be set: " + reason(t.setErr)), false
+	case t.set == "on":
+		t.was, t.err = "on", nil
+		return t.note(who + ": allow-passthrough was " + Quoted(was) + "; set on" + pane +
+			" (this pane only, until it closes): this tmux takes no all (" + reason(t.allErr) +
+			"), so a picture drawn while this pane is not on screen is lost"), true
 	}
-	t.was, t.err = "on", nil
-	return t.note("tmux: allow-passthrough was " + Quoted(was) + "; set on" + pane +
+	t.was, t.err = "all", nil
+	return t.note(who + ": allow-passthrough was " + Quoted(was) + "; set all" + pane +
 		" (this pane only, until it closes)"), true
 }
 
 // Through says whether a picture would cross this wire, changing nothing:
-// the judgement Allow makes, without the write. The doctor asks it so that
-// its rung line names what this wire gets and not what the terminal could
-// show — measured on the rig: a pane that said off drew glyphs while the
-// doctor said pixels, and a reader who greps rung: got the wrong answer.
-// The hook never asks it, because the hook is what writes. A pane with no
-// value of its own answers yes here, which is the hook's own reading: that
-// is the pane it would set on.
+// the judgement Allow makes, without the write, at every level. The doctor
+// asks it so that its hook line names what this wire gets and not what the
+// terminal could show — measured on the rig: a pane that said off drew no
+// picture while the doctor said pixels, and a reader who grepped the line
+// got the wrong answer. The hook never asks it, because the hook is what
+// writes. A pane Allow would set answers yes here, which is the hook's own
+// reading: that is the pane it would set all on.
 func (t *Tmux) Through(ctx context.Context) bool {
-	if t == nil {
-		return true
+	for l := t; l != nil; l = l.outer {
+		if !l.throughHere(ctx) {
+			return false
+		}
 	}
+	return true
+}
+
+// throughHere is Through for one level, and the table on allowHere read
+// without its writes.
+func (t *Tmux) throughHere(ctx context.Context) bool {
 	was, err := t.Passthrough(ctx)
 	if err != nil {
-		return false
+		return NoOption(err)
 	}
-	if was == "on" || was == "all" {
+	if was == "all" || was == "on" {
 		return true
 	}
 	own, err := t.PaneOption(ctx)
-	return err == nil && own == ""
+	return err == nil && (own == "" || own == "on")
+}
+
+// NoOption says tmux answered that it has no allow-passthrough at all:
+// a tmux older than 3.3, which has nothing to allow. The option is
+// one tmux has spelled since 3.3, so an answer naming it as unknown can
+// only be that, and run has folded tmux's own words into the error.
+// Exported for -doctor, which says so rather than calling the wire shut.
+func NoOption(err error) bool {
+	s := err.Error()
+	return strings.Contains(s, "invalid option") || strings.Contains(s, "unknown option")
 }
 
 // note hands back something worth writing down, once. Every failing path
@@ -289,17 +405,29 @@ func Quoted(v string) string {
 // is the option's value, and a tmux that failed did not give one.
 func reason(err error) string { return term.Printable(err.Error()) }
 
-// allow is the one change this package makes to somebody else's state.
-// (Not the one write: Send lays a picture in a temp file for the terminal
-// to collect, and sweepPictures unlinks the ones it never did.) There is no
-// value to bring back — `set` says nothing when it works — so the only
-// answer is whether it could be told at all.
-func (t *Tmux) allow(ctx context.Context) error {
+// allow is the one change this package makes to somebody else's state:
+// all, or on where this tmux refuses all as a bad value, the word 3.3a
+// refuses it with. Three answers: the value set, why all was not where on
+// was set in its place, and why neither was. `set` says nothing when it
+// works, so there is nothing else to bring back. A refusal in any other
+// words is not answered with on: a tmux that did not answer the first
+// set is not asked a second one on the hook's clock.
+func (t *Tmux) allow(ctx context.Context) (set string, allErr, err error) {
 	if t.Pane == "" {
-		return errNoPane
+		return "", nil, errNoPane
 	}
-	_, err := t.run(ctx, "set", "-p", "-t", t.Pane, "allow-passthrough", "on")
-	return err
+	_, err = t.run(ctx, "set", "-p", "-t", t.Pane, "allow-passthrough", "all")
+	if err == nil {
+		return "all", nil, nil
+	}
+	if !strings.Contains(err.Error(), "bad value") {
+		return "", nil, err
+	}
+	allErr = err
+	if _, err = t.run(ctx, "set", "-p", "-t", t.Pane, "allow-passthrough", "on"); err != nil {
+		return "", allErr, err
+	}
+	return "on", allErr, nil
 }
 
 // run is one tmux command against this server. The socket is addressed

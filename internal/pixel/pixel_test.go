@@ -1,13 +1,16 @@
-// pixel_test.go — laws for the pixels rung: the placeholders, the cut, the
+// pixel_test.go — laws for the picture: the placeholders, the cut, the
 // theme on the picture, the paint on the image, and the labels on their
 // lines.
 
 package pixel
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
 	"image/color"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -968,13 +971,13 @@ func TestPixelLabelsHalveRanksepAsDotDoes(t *testing.T) {
 }
 
 // A picture wider than the window is laid out top-down as well, as the
-// glyph rung does — rows scroll, columns run out — and the orientation that
+// box drawing does — rows scroll, columns run out — and the orientation that
 // keeps more of its type is the picture: top-down when that fits at the
 // cell's own type and as written does not, top-down when both are squeezed
-// and it is squeezed less, and as written when top-down is too tall for
-// the ceiling — which is the picture that was there before this law. The
-// cut says which way it went, and the zoom it chose is read where it is
-// chosen, with nothing painted.
+// and it is squeezed less, and whichever keeps more where top-down is
+// squeezed by the row ceiling and as written by the width. The cut says
+// which way it went, and the zoom it chose is read where it is chosen,
+// with nothing painted.
 func TestPixelCutFlipsTopDownBeforeSqueezing(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	th := mustTheme(t, theme.ClaudeDOT())
@@ -1019,12 +1022,274 @@ func TestPixelCutFlipsTopDownBeforeSqueezing(t *testing.T) {
 		t.Errorf("a chain too wide either way was laid out %q, %d wide at zoom %v; want top-down, squeezed less", p.Rankdir, p.Cols, zoom)
 	}
 
-	tall := chain(60)
+	tall := chain(150)
 	_, p, zoom, err = cut(t.Context(), th, tall, 100, geom)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Rankdir != "" || p.Cols != 100 || zoom >= 1 {
-		t.Errorf("a chain too tall top-down was laid out %q, %d wide at zoom %v; want as written, squeezed into 100 columns", p.Rankdir, p.Cols, zoom)
+	asWritten, err := RenderThemed(t.Context(), th, tall, FontPt(geom.CellW), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, written, _, err := fitCols(asWritten, 100, geom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Rankdir != cgraph.TBRank || p.Rows > MaxRows || zoom >= 1 || zoom <= written {
+		t.Errorf("a chain too tall top-down was laid out %q, %dx%d at zoom %v, as written keeping %v; want top-down under %d rows, keeping more", p.Rankdir, p.Cols, p.Rows, zoom, written, MaxRows)
+	}
+}
+
+// A terminal that names no cell size still gets a picture, cut for
+// AssumedCell, and the picture says so: a repaint sets the type for the
+// cell it was cut for. What is left to refuse is a block under four
+// columns, a deadline already spent, and a source that will not lay out.
+func TestPixelCutDrawsWhereTheCellIsUnknown(t *testing.T) {
+	th := mustTheme(t, theme.ClaudeDOT())
+	src := "digraph { parse -> check -> emit }"
+	b, p, err := Cut(t.Context(), th, src, 100, term.Geom{})
+	if err != nil {
+		t.Fatalf("no cell size was no picture: %v", err)
+	}
+	if p.Geom != AssumedCell {
+		t.Errorf("the picture records a %v cell; it was cut for %v", p.Geom, AssumedCell)
+	}
+	im, err := png.Decode(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := im.Bounds().Dx(); w != p.Cols*AssumedCell.CellW {
+		t.Errorf("%d columns of the assumed cell came out %dpx wide", p.Cols, w)
+	}
+
+	geom := term.Geom{CellW: 10, CellH: 24}
+	if _, p, err := Cut(t.Context(), th, src, minCols, geom); err != nil || p.Cols != minCols {
+		t.Errorf("%d columns was not a picture %d wide: %d, %v", minCols, minCols, p.Cols, err)
+	}
+	if _, _, err := Cut(t.Context(), th, src, minCols-1, geom); err == nil {
+		t.Errorf("%d columns was a picture", minCols-1)
+	}
+	spent, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := Cut(spent, th, src, 100, geom); err == nil {
+		t.Error("a spent deadline was a picture")
+	}
+	if _, _, err := Cut(t.Context(), th, "digraph { a -> }", 100, geom); err == nil {
+		t.Error("a source that will not lay out was a picture")
+	}
+}
+
+// tallChain is n nodes top-down, which is the one way it is laid out.
+func tallChain(n int) string {
+	var b strings.Builder
+	b.WriteString("digraph { rankdir=TB; ")
+	for i := 1; i < n; i++ {
+		fmt.Fprintf(&b, "n%d -> n%d; ", i-1, i)
+	}
+	b.WriteString("}")
+	return b.String()
+}
+
+// A picture too tall at its width is drawn smaller, not refused: as many
+// whole columns as keep it MaxRows and MaxSide pixels tall, so a column
+// more is over, and Fit holds the same ceiling. The ceiling is the
+// picture's own: a 61-node chain on a 9x20 cell is 234 rows, and is cut
+// past grid.MaxRows, which is the box drawing's.
+func TestPixelATallPictureIsDrawnSmaller(t *testing.T) {
+	th := mustTheme(t, theme.ClaudeDOT())
+	geom := term.Geom{CellW: 9, CellH: 20}
+	d, p, zoom, err := cut(t.Context(), th, tallChain(61), 100, geom)
+	if err != nil {
+		t.Fatalf("a chain too tall at its width was no picture: %v", err)
+	}
+	b := canvas(d)
+	if natural := math.Ceil(b.h() * pxPerPt / float64(geom.CellH)); natural <= MaxRows {
+		t.Fatalf("the chain is %v rows at its own type; the law wants one over %d", natural, MaxRows)
+	}
+	if p.Rows > MaxRows || p.Rows <= grid.MaxRows || zoom >= 1 {
+		t.Errorf("cut %dx%d at zoom %v; want under %d rows, over the box drawing's %d, squeezed", p.Cols, p.Rows, zoom, MaxRows, grid.MaxRows)
+	}
+	if _, rows, err := pixelZoom(d, p.Cols+1, geom); err == nil {
+		t.Errorf("a column more is %d rows, still under the ceiling", rows)
+	}
+	if _, _, err := Fit(t.Context(), d, th.Face(), p.Cols+1, geom); err == nil {
+		t.Error("Fit painted a block over the row ceiling")
+	}
+	b2, rows, err := Fit(t.Context(), d, th.Face(), p.Cols, geom)
+	if err != nil || rows != p.Rows {
+		t.Fatalf("Fit at the cut's columns: %d rows, %v; the cut said %d", rows, err, p.Rows)
+	}
+	im, err := png.Decode(bytes.NewReader(b2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, h := im.Bounds().Dx(), im.Bounds().Dy(); w != p.Cols*geom.CellW || (h+geom.CellH-1)/geom.CellH != p.Rows {
+		t.Errorf("%dx%d cells of %v came out %dx%d px", p.Cols, p.Rows, geom, w, h)
+	}
+}
+
+// No picture is wider than MaxCols, however wide the window: 255 is
+// Claude Code's Image's bound, under the 297 columns the placeholders
+// could number.
+func TestPixelAPictureIsAtMostMaxColsWide(t *testing.T) {
+	th := mustTheme(t, theme.ClaudeDOT())
+	geom := term.Geom{CellW: 10, CellH: 24}
+	var src strings.Builder
+	src.WriteString("digraph { rankdir=TB; ")
+	for i := range 40 {
+		fmt.Fprintf(&src, "root -> child_number_%02d; ", i)
+	}
+	src.WriteString("}")
+	d, p, zoom, err := cut(t.Context(), th, src.String(), 1000, geom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Cols != MaxCols || zoom >= 1 {
+		t.Errorf("a graph wider than %d columns in a window of 1000 was cut %d wide at zoom %v", MaxCols, p.Cols, zoom)
+	}
+	if _, _, err := pixelZoom(d, MaxCols+1, geom); err == nil {
+		t.Errorf("%d columns was a block", MaxCols+1)
+	}
+}
+
+// No picture is more than MaxSide pixels either way, on the cell the repo
+// measures its heaviest pictures on. A 45-node chain is 4421 px tall
+// there at its own type, 101 rows; a 40-child fan in a window of 1000
+// would be cut 255 columns, 5100 px wide. Each is cut fewer columns, and
+// a column more is over. A 100-node chain would need fewer than minCols to
+// stand 4096 px tall, and is no picture: cut by rows alone it was 6x243
+// cells and 120x10679 px, which kitty answered "ENOMEM:PNG image is too
+// large".
+func TestPixelAPictureIsAtMostMaxSideEachWay(t *testing.T) {
+	th := mustTheme(t, theme.ClaudeDOT())
+	geom := term.Geom{CellW: 20, CellH: 44}
+	var fan strings.Builder
+	fan.WriteString("digraph { rankdir=TB; ")
+	for i := range 40 {
+		fmt.Fprintf(&fan, "root -> child_number_%02d; ", i)
+	}
+	fan.WriteString("}")
+	for _, c := range []struct {
+		name, src string
+		width     int
+	}{
+		{"a 45-node chain", tallChain(45), 100},
+		{"a 40-child fan", fan.String(), 1000},
+	} {
+		b, p, err := Cut(t.Context(), th, c.src, c.width, geom)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Width > MaxSide || cfg.Height > MaxSide {
+			t.Errorf("%s was cut %dx%d cells, %dx%d px; the ceiling is %d a side", c.name, p.Cols, p.Rows, cfg.Width, cfg.Height, MaxSide)
+		}
+		d, err := RenderThemed(t.Context(), th, c.src, FontPt(geom.CellW), p.Rankdir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := pixelZoom(d, p.Cols+1, geom); err == nil {
+			t.Errorf("%s: a column more than the cut's %d is still a block", c.name, p.Cols)
+		}
+	}
+	if _, p, err := Cut(t.Context(), th, tallChain(100), 100, geom); err == nil {
+		t.Errorf("a 100-node chain on a 20x44 cell was a %dx%d picture", p.Cols, p.Rows)
+	}
+}
+
+// A picture weighs at most MaxPNG: in full colour where that is under the
+// ceiling, paletted where it is not, and cut fewer columns where even the
+// palette is over. The law holds a small picture to a ceiling it is over,
+// because a picture over 2 MiB is tens of millions of pixels and seconds of
+// encoding under -race; measured on the real ceiling, see MaxPNG.
+func TestPixelAPictureWeighsAtMostMaxPNG(t *testing.T) {
+	th := mustTheme(t, theme.ClaudeDOT())
+	geom := term.Geom{CellW: 20, CellH: 44}
+	d, p, zoom, err := cut(t.Context(), th, "digraph { rankdir=LR; parse -> check -> emit; check -> warn }", 100, geom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := paintPNG(t.Context(), d, th.Face(), zoom, math.MaxInt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := paintPNG(t.Context(), d, th.Face(), zoom, len(full)-1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.ColorModel.(color.Palette); !ok || len(b) >= len(full) {
+		t.Errorf("a picture over its ceiling in full colour went out as %T, %d bytes against %d", cfg.ColorModel, len(b), len(full))
+	}
+	if cfg.Width != p.Cols*geom.CellW {
+		t.Errorf("%d columns paletted came out %dpx wide", p.Cols, cfg.Width)
+	}
+
+	ceiling := len(b) / 2
+	b, q, err := lighten(t.Context(), d, th.Face(), p, zoom, ceiling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > ceiling || q.Cols >= p.Cols {
+		t.Errorf("%d columns at a ceiling of %d bytes came out %d columns, %d bytes", p.Cols, ceiling, q.Cols, len(b))
+	}
+	if cfg, err := png.DecodeConfig(bytes.NewReader(b)); err != nil || cfg.Width != q.Cols*geom.CellW {
+		t.Errorf("the lighter cut's %d columns came out %dpx wide: %v", q.Cols, cfg.Width, err)
+	}
+	if _, rows, err := pixelZoom(d, q.Cols, geom); err != nil || rows != q.Rows {
+		t.Errorf("the lighter cut says %d rows; its columns stand on %d: %v", q.Rows, rows, err)
+	}
+}
+
+// The palette keeps a picture of few colours exactly, and keeps the clear
+// ground clear in any picture: an entry averaged from the ground and the
+// rim of a stroke would be a haze over the terminal's own ground.
+func TestPixelAPaletteKeepsTheGroundClear(t *testing.T) {
+	few := image.NewRGBA(image.Rect(0, 0, 64, 16))
+	inks := []color.RGBA{{}, {0xd7, 0x77, 0x57, 0xff}, {0x10, 0x20, 0x30, 0x80}, {0xff, 0xff, 0xff, 0xff}}
+	for y := range 16 {
+		for x := range 64 {
+			few.SetRGBA(x, y, inks[(x/8+y)%len(inks)])
+		}
+	}
+	pl := paletted(few)
+	for y := range 16 {
+		for x := range 64 {
+			if got, want := pl.At(x, y).(color.RGBA), few.RGBAAt(x, y); got != want {
+				t.Fatalf("a %d-colour picture lost %v at %d,%d: %v", len(inks), want, x, y, got)
+			}
+		}
+	}
+
+	many := image.NewRGBA(image.Rect(0, 0, 1000, 8))
+	for y := range 8 {
+		for x := range 1000 {
+			if (x+y)%3 == 0 {
+				continue
+			}
+			c := color.NRGBA{uint8(x), uint8(x * 7), 200, uint8(1 + x%255)}
+			many.Set(x, y, c)
+		}
+	}
+	pl = paletted(many)
+	if len(pl.Palette) > 256 {
+		t.Fatalf("%d entries in a palette", len(pl.Palette))
+	}
+	for y := range 8 {
+		for x := range 1000 {
+			got, want := pl.At(x, y).(color.RGBA), many.RGBAAt(x, y)
+			if want.A == 0 && got != (color.RGBA{}) {
+				t.Fatalf("the clear ground at %d,%d became %v", x, y, got)
+			}
+			if want.A >= 32 && got.A == 0 {
+				t.Fatalf("%v at %d,%d became clear", want, x, y)
+			}
+		}
 	}
 }

@@ -1,4 +1,4 @@
-// theme.go — the look of the pixel rung, written in DOT.
+// theme.go — the look of a picture, written in DOT.
 //
 // A theme is the defaults a graph would declare for itself — `graph [...]`,
 // `node [...]`, `edge [...]` — declared once for every graph the hook draws.
@@ -105,6 +105,17 @@ func claudeSetting() (string, map[string]any) {
 // picture in colours the reader did not expect is asking this question.
 func ClaudeName() string { name, _ := claudeSetting(); return name }
 
+// UserMessageBackground is the quietest paint Claude Code's theme has: what
+// the user's own message sits on, a custom theme's override included. The
+// hooks module paints a list's rail in it, through the -rail door — the
+// module sees only the theme's name in the settings, and this side reads
+// the theme files themselves.
+func UserMessageBackground() string { return claudePalette()["userMessageBackground"] }
+
+// Subtle is the theme's quiet stroke: what Claude Code draws structure
+// nobody coloured in. The -list door's rail hairlines are painted in it.
+func Subtle() string { return claudePalette()["subtle"] }
+
 // claudePalette is that palette with the overrides laid over it. An
 // override is taken as #rrggbb, #rgb or rgb(r,g,b); one in any other form —
 // a terminal palette slot, say — is the base's colour.
@@ -173,6 +184,16 @@ type Theme struct {
 	Graph, Node, Edge map[string]string
 	Source            string
 }
+
+// Rail is the hairline's paint in this theme: the graph's fontcolor,
+// the seat ClaudeDOT writes the palette's subtle into, read back the
+// same way. Empty where the theme does not say, or says it in a form a
+// row cannot carry.
+func (t *Theme) Rail() string { return hexColour(t.Graph["fontcolor"]) }
+
+// Fill is the block rail's paint: the node fill, the user-message
+// background's seat, read back the same way.
+func (t *Theme) Fill() string { return hexColour(t.Node["fillcolor"]) }
 
 // Face is what the theme asked the picture to be set in: the fontname of
 // whichever kind declares one, or "monospace", which names no file and so

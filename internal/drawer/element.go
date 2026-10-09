@@ -12,20 +12,27 @@
 // text: an Image is a picture Claude Code places, scrolls and clips itself,
 // and Text is glyphs in colour.
 //
-// So this door hands back the drawing drawBlock makes, as data, one JSON
-// object on stdout:
+// So this door hands back one fence's drawing, as data, one JSON object on
+// stdout:
 //
 //	{"kind":"image","png":"…","columns":40,"rows":9,"alt":"…"}
 //	{"kind":"text","lines":[[{"t":"╭──","c":"#d77757","d":true}, …], …]}
 //	{"kind":"none"}
 //
-// text with "notice":true is a notice over the source, which a fence the
-// reply never closed does not get: that one is a reply cut off, not a
-// graph somebody got wrong. none is a fence that stays as it arrived. The
-// picture travels as bytes, not as a file name: Claude Code draws a named
-// file only where the terminal reads files on this machine, which a
-// terminal across ssh does not, and bytes everywhere it draws a picture at
-// all.
+// image is the picture, the same cut the display hook sends. text is one
+// of two things and nothing else: the box drawing behind the wall
+// (wall.go), or, with "notice":true, a notice over the source, which a
+// fence the reply never closed does not get: that one is a reply cut off,
+// not a graph somebody got wrong. none is a fence that stays as it
+// arrived. The picture travels as bytes, not as a file name: Claude Code
+// draws a named file only where the terminal reads files on this machine,
+// which a terminal across ssh does not, and bytes everywhere it draws a
+// picture at all.
+//
+// In a background job forced to draw Images every answer carries
+// "viewers":true: it is picked for the windows watching the job now
+// (elementForm), which come and go while the module's worker runs, and the
+// module asks again rather than keep it.
 //
 // The hooks module runs this binary as a child of claude itself — measured
 // on 2.1.283, its parent's fd 0 and 1 are the session's tty — so the
@@ -38,23 +45,28 @@
 //
 // The deadline is the process's own. A layout under way runs to its end
 // whatever the context says (layout.Door), and a large graph's runs for
-// tens of seconds; this door answers none at the deadline instead and
-// returns, and the process ending with the answer is what stops the
-// layout.
+// tens of seconds; this door answers at the deadline instead, with the
+// notice that says so over the source, and returns, and the process
+// ending with the answer is what stops the layout.
 
 package drawer
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"image/png"
 	"io"
 	"os"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sureffi/drawer/internal/notice"
 	"github.com/sureffi/drawer/internal/pixel"
+	"github.com/sureffi/drawer/internal/term"
 )
 
 // element is what one fence becomes on a render hook's screen.
@@ -63,23 +75,34 @@ type element struct {
 	PNG     string   `json:"png,omitempty"`     // image: the picture, base64
 	Columns int      `json:"columns,omitempty"` // image: its box, in cells
 	Rows    int      `json:"rows,omitempty"`
-	Alt     string   `json:"alt,omitempty"`    // image: what it says where it cannot be a picture
-	Lines   [][]span `json:"lines,omitempty"`  // text: the rows, as runs of one style
-	Notice  bool     `json:"notice,omitempty"` // text: the rows say why there is no drawing, over the source
+	Alt     string   `json:"alt,omitempty"`     // image: what it says where it cannot be a picture
+	Lines   [][]span `json:"lines,omitempty"`   // text: the rows, as runs of one style
+	Notice  bool     `json:"notice,omitempty"`  // text: the rows say why there is no drawing, over the source
+	Viewers bool     `json:"viewers,omitempty"` // picked for whoever watches the job now: asked for again, not kept
 }
 
-// span is a run of one style in a row of text.
+// span is a run of one style in a row of text. The first three are what
+// the wall's wire writes; the rest are the -list door's, read out of an
+// item's inline markdown, and absent everywhere else.
 type span struct {
-	Text  string `json:"t"`
-	Color string `json:"c,omitempty"` // #rrggbb; empty is the terminal's own
-	Dim   bool   `json:"d,omitempty"`
+	Text   string `json:"t"`
+	Color  string `json:"c,omitempty"` // #rrggbb or a Claude Code colour name; empty is the terminal's own
+	Dim    bool   `json:"d,omitempty"`
+	Bold   bool   `json:"b,omitempty"`
+	Italic bool   `json:"i,omitempty"`
+	Strike bool   `json:"s,omitempty"`
+	Href   string `json:"href,omitempty"` // a link's address: the module draws the run as a Link
 }
 
 // Claude Code's own bounds on an Image, read from the 2.1.283 type
-// declarations: 1 to 255 cells on each axis, at most 2 MiB of picture.
+// declarations and the 2.1.293 binary: 1 to 255 cells on each axis, at
+// most 2 MiB of picture, and 1 to 4096 pixels a side of it. pixel.Cut cuts
+// under all three; an Image past any is refused, and with it the whole
+// message's tree, so the element is held to them here as well.
 const (
 	imageMaxCells = 255
 	imageMaxBytes = 2 << 20
+	imageMaxSide  = 4096
 )
 
 // sourceMax bounds what the door reads. A fence is a few hundred bytes; a
@@ -102,16 +125,22 @@ func (r run) runElement(ctx context.Context, cols, indent int) int {
 		cols = probed
 	}
 	width := hookWidth(cols) - max(indent, 0)
-	el := answerBy(ctx, func() element { return r.element(ctx, string(b), width) })
+	if width <= 0 {
+		width = 100
+	}
+	src := string(b)
+	el := answerBy(ctx, func() element { return r.element(ctx, src, width) }, func() element { return outOfTime(src, width) })
+	el.Viewers = r.at.bg && r.at.forced
 	json.NewEncoder(os.Stdout).Encode(el)
 	return 0
 }
 
-// answerBy is the drawing, or none where the deadline comes first. The
-// drawing goes on in the background where it is late, so the caller ends
-// the process with the answer rather than starting another layout beside
-// it: two graphviz instances at once are a fatal error (layout.Door).
-func answerBy(ctx context.Context, draw func() element) element {
+// answerBy is the drawing, or late's answer where the deadline comes
+// first. The drawing goes on in the background where it is late, so the
+// caller ends the process with the answer rather than starting another
+// layout beside it: two graphviz instances at once are a fatal error
+// (layout.Door).
+func answerBy(ctx context.Context, draw, late func() element) element {
 	done := make(chan element, 1)
 	go func() { done <- draw() }()
 	select {
@@ -122,79 +151,109 @@ func answerBy(ctx context.Context, draw func() element) element {
 		case el := <-done:
 			return el
 		default:
-			return element{Kind: "none"}
+			return late()
 		}
 	}
 }
 
-// element draws one fence for a render hook: the picture where Claude Code
-// will draw one, the glyphs everywhere else, and a notice over the source
-// where neither fits.
+// outOfTime is the door's answer where the deadline overtakes the
+// drawing: the notice the display hook draws for the same deadline, over
+// the source.
+func outOfTime(src string, width int) element {
+	return textOf(noticeOver(notice.Reason(context.DeadlineExceeded), src, width), true)
+}
+
+// element draws one fence for a render hook, width columns wide: the
+// picture where Claude Code will draw one, the glyphs where it will not,
+// and a notice over the source where the picture fails.
 func (r run) element(ctx context.Context, src string, width int) element {
-	if width <= 0 {
-		width = 100
+	if r.elementForm() == formGlyphs {
+		return textOf(glyphRows(ctx, src, width))
 	}
-	if r.elementRung() == rungPixels {
-		if el, ok := r.image(ctx, src, min(width, imageMaxCells)); ok {
-			return el
-		}
+	el, err := r.image(ctx, src, min(width, imageMaxCells))
+	if err == nil {
+		return el
 	}
-	if rows, isNotice := drawRows(ctx, src, width); rows != nil {
-		return element{Kind: "text", Lines: spansOf(rows), Notice: isNotice}
-	}
-	return element{Kind: "none"}
+	return textOf(noticeOver(notice.Reason(err), src, width), true)
 }
 
-// elementRung is pickRung for a picture Claude Code draws rather than one
-// this binary sends. The terminal still has to draw placeholders, and the
-// cut still wants the cell's size in pixels; what changes is who decides
-// whether a picture goes out at all, and that is imagesDraw.
-func (r run) elementRung() rung {
-	if r.rung == rungCells || !imagesDraw(r.term) {
-		return rungCells
+// textOf is rows as a text element, or none where there are no rows: not
+// even a notice fits.
+func textOf(rows []string, isNotice bool) element {
+	if rows == nil {
+		return element{Kind: "none"}
 	}
-	if r.rung == rungPixels || r.geom.OK() {
-		return rungPixels
-	}
-	return rungCells
+	return element{Kind: "text", Lines: spansOf(rows), Notice: isNotice}
 }
 
-// imagesDraw is Claude Code's own rule for whether an Image is pixels,
-// read from the 2.1.283 binary: always, where CLAUDE_CODE_FORCE_TERMINAL_IMAGES
-// is set; never in a background session (CLAUDE_CODE_SESSION_KIND=bg, the
-// worker a job runs in) and never inside tmux or screen; elsewhere, where
-// the terminal answers a graphics query and names itself kitty (0.28 on)
-// or ghostty. An Image it will not draw is its alt, one dim line, and the
-// graph is gone — so where this says no, the drawing is glyphs.
+// elementForm is hookForm for a picture Claude Code draws rather than one
+// this binary sends: an Image, or the glyphs. An Image Claude Code will
+// not draw is its alt, one dim line, and the graph is gone — so this is
+// Claude Code's own rule, read from the 2.1.283 binary, less one door:
 //
-// The query is Claude Code's to ask and its answer is not handed to a
-// hook. The terminal's name stands in for it, as it does for the display
-// hook's rung: the same list, pixel.Placeholders.
-func imagesDraw(name string) bool {
-	if os.Getenv("CLAUDE_CODE_FORCE_TERMINAL_IMAGES") != "" {
-		return true
+//	tmux, screen or mosh                     glyphs, forced or not
+//	a background job:
+//	  not forced                             glyphs
+//	  a viewer behind tmux, screen or mosh   glyphs
+//	anything else                            picture
+//
+// Claude Code draws an Image always where CLAUDE_CODE_FORCE_TERMINAL_IMAGES
+// is set, and never in a background job, under tmux or under screen
+// otherwise. Forced under tmux it writes the escape bare, and tmux passes
+// none: measured 2026-10-08, CC 2.1.293, tmux 3.7c, a blank box, and the
+// escape's bytes in tmux's status line. A job's worker cannot see the tmux
+// its viewer is in (term.Watching), and an Image it writes reaches that
+// viewer the same way. settings.json's env is how the variable reaches a
+// background job (measured, 2.1.293), and from there it reaches every
+// other session too, so a forced tmux is the ordinary case and not a
+// reader's choice; the module draws glyphs there. mosh drops the escape
+// whoever writes it (term.Mosh).
+//
+// Elsewhere Claude Code also asks the terminal a graphics query, whose
+// answer no hook is handed. drawer is for kitty and ghostty, which both
+// answer it, so nothing stands in for it. A cell size the terminal did not
+// name is cut for pixel.AssumedCell: the Image is fitted into its box
+// either way.
+func elementForm(at place) form {
+	switch {
+	case at.tmux, at.screen, at.mosh:
+		return formGlyphs
+	case at.bg && (!at.forced || at.watch == term.ViewBehind):
+		return formGlyphs
 	}
-	if os.Getenv("CLAUDE_CODE_SESSION_KIND") == "bg" || os.Getenv("TMUX") != "" || os.Getenv("STY") != "" {
-		return false
-	}
-	return pixel.Placeholders(name)
+	return formPicture
 }
 
-// image is the pixels rung as an element: the same cut the display hook
-// sends down the tty, handed back as bytes for Claude Code to send.
-func (r run) image(ctx context.Context, src string, width int) (element, bool) {
-	png, p, err := pixel.Cut(ctx, r.theme.get(ctx), src, width, r.geom)
-	if err != nil || len(png) > imageMaxBytes || p.Cols < 1 || p.Rows < 1 || p.Cols > imageMaxCells || p.Rows > imageMaxCells {
-		return element{}, false
+func (r run) elementForm() form {
+	return elementForm(r.at)
+}
+
+// image is the picture as an element: the same cut the display hook sends
+// down the tty, handed back as bytes for Claude Code to send.
+func (r run) image(ctx context.Context, src string, width int) (element, error) {
+	b, p, err := pixel.Cut(ctx, r.theme.get(ctx), src, width, r.geom)
+	if err != nil {
+		return element{}, err
+	}
+	if len(b) > imageMaxBytes || p.Cols < 1 || p.Rows < 1 || p.Cols > imageMaxCells || p.Rows > imageMaxCells {
+		return element{}, errPastImage
+	}
+	if cfg, err := png.DecodeConfig(bytes.NewReader(b)); err != nil ||
+		cfg.Width < 1 || cfg.Height < 1 || cfg.Width > imageMaxSide || cfg.Height > imageMaxSide {
+		return element{}, errPastImage
 	}
 	return element{
 		Kind:    "image",
-		PNG:     base64.StdEncoding.EncodeToString(png),
+		PNG:     base64.StdEncoding.EncodeToString(b),
 		Columns: p.Cols,
 		Rows:    p.Rows,
 		Alt:     altOf(src),
-	}, true
+	}, nil
 }
+
+// errPastImage is a cut outside Claude Code's bounds on an Image. pixel.Cut
+// cuts under every one of them, so this is a cut that broke its own law.
+var errPastImage = errors.New("the picture is past what Claude Code takes as an Image")
 
 // altOf is what a picture says where it cannot be one, and to a screen
 // reader: the source, on one line, cut where a line stops being read, with
@@ -219,7 +278,8 @@ func altOf(src string) string {
 }
 
 // spansOf reads rows of glyphs back into runs of one style. The rows are
-// the cells rung's, and its wire writes four escapes and no others —
+// box drawing's or a notice's, and the box drawing's wire writes four
+// escapes and no others —
 // SGR 39 and 38;2;r;g;b for the pen, 2 and 22 for the dim that structure
 // nobody coloured is drawn in — so those four are read here, a reset
 // besides, and anything else is passed over rather than printed. A
@@ -260,7 +320,7 @@ func spansOf(rows []string) [][]span {
 }
 
 // printing is s without its control characters: C0 but the tab, DEL and
-// C1. They are dropped rather than shown as U+FFFD because the cells rung
+// C1. They are dropped rather than shown as U+FFFD because the box drawing
 // lays each one as a zero-width mark on the glyph before it, so a row
 // without them is still as wide as its box.
 func printing(s string) string {

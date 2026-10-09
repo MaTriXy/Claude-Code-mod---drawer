@@ -16,19 +16,16 @@
 // highlighter instead, and `text` is a language it knows and colours
 // nothing in: the rows come out as they went in.
 //
-// The rungs, best first, the upper failing open to the lower:
+// What a fence becomes is the place's (hookForm): a picture wherever one
+// reaches; box drawing where none does (wall.go); the fence as it arrived
+// where there is no screen; and in a background job forced to draw Images,
+// the fence left for the module. A picture that fails for a reason a
+// picture cannot fix — a DOT syntax error, the deadline, a tmux pane that
+// will not pass it — is a notice over the source, in the same fence, where
+// the notice fits: notice.Draw wants 24 columns. Box drawing does not stand
+// in for it.
 //
-//	pixels   a real graphviz picture in kitty's placeholder cells —
-//	         kitty draws them, and so does ghostty
-//	cells    box-drawing glyphs, which every terminal draws with its own
-//	         hand, so a line is a line
-//
-// There is no third. A mosaic of sub-cell blocks — octants, braille —
-// cannot draw a thin line or an arrowhead, because both are smaller than
-// the block it is made of, and those two are the whole of a graph. The
-// glyphs are lines already.
-//
-// What no rung can do: be right after a resize. CC keeps what a hook
+// What no drawing can do: be right after a resize. CC keeps what a hook
 // returned and re-wraps it without asking again, so the drawing is correct
 // at the width it was drawn for, shreds narrower, and comes back when the
 // window does. A terminal wrapper that sees the window could re-derive the
@@ -41,57 +38,48 @@ import (
 	"context"
 	"strings"
 
-	"github.com/sureffi/drawer/internal/cells"
-	"github.com/sureffi/drawer/internal/grid"
-	"github.com/sureffi/drawer/internal/layout"
 	"github.com/sureffi/drawer/internal/notice"
-	"github.com/sureffi/drawer/internal/pixel"
 	"github.com/sureffi/drawer/internal/term"
 )
 
 // drawBlock turns one fence source into the rows that replace it, or nil
-// to leave the fence exactly as it arrived. A fence that will not draw at
-// this width still says why: the notice rides above the source, so a typo
-// and a narrow window stop looking alike.
+// to leave the fence exactly as it arrived. A picture that will not draw
+// still says why: the notice rides above the source, so a typo and a
+// narrow window stop looking alike.
 func (r run) drawBlock(ctx context.Context, src string, width int) []string {
 	if width <= 0 {
 		width = 100
 	}
-	// Too narrow, too tall, out of time, or no way through to the
-	// terminal: the glyphs still can, so the picture falls to them rather
-	// than to a notice.
-	if r.pickRung() == rungPixels {
-		if rows := r.drawPixels(ctx, src, width); rows != nil {
+	switch r.hookForm() {
+	case formSource, formModule:
+		return nil
+	case formGlyphs:
+		if rows, _ := glyphRows(ctx, src, width); rows != nil {
 			return fenced(rows)
 		}
+		return nil
 	}
-	if rows, _ := drawRows(ctx, src, width); rows != nil {
-		return fenced(rows)
+	rows, err := r.drawPixels(ctx, src, width)
+	if err != nil {
+		rows = noticeOver(notice.Reason(err), src, width)
 	}
-	return nil
+	if rows == nil {
+		return nil
+	}
+	return fenced(rows)
 }
 
-// drawRows is the drawing as text: the glyphs, or a notice with the source
-// under it — which the second answer says — or nil where not even a notice
-// fits. Both doors draw text this way: the display hook in a fence, the
-// element door as runs.
-func drawRows(ctx context.Context, src string, width int) (rows []string, isNotice bool) {
-	if g, err := layout.Read(ctx, src); err == nil {
-		if rows := cells.Draw(g, width, grid.MaxRows); rows != nil {
-			return grid.TrimBlank(rows), false
-		}
-	}
-	// Nothing drew. Say why, and leave the source readable under the
-	// notice, in the same fence: one fence in, one fence out is the law the
-	// oracle holds the wire to, and a reader gets both the reason and the
-	// DOT it was about.
-	reason := notice.Reason(ctx, src, width, grid.MaxRows)
+// noticeOver is the notice that says why, with the source under it, or nil
+// where not even a notice fits. One fence in, one fence out is the law the
+// oracle holds the wire to, so the two share the fence: a reader gets both
+// the reason and the DOT it was about.
+func noticeOver(reason, src string, width int) []string {
 	box := notice.Draw(reason, width, 8)
 	if box == nil {
-		return nil, false
+		return nil
 	}
-	rows = append(box, "")
-	return append(rows, strings.Split(strings.TrimSuffix(src, "\n"), "\n")...), true
+	rows := append(box, "")
+	return append(rows, strings.Split(strings.TrimSuffix(src, "\n"), "\n")...)
 }
 
 // The fence a drawing is handed back in: opened as text, closed bare.
@@ -109,33 +97,70 @@ func fenced(rows []string) []string {
 	return out
 }
 
-// pickRung answers which drawing this terminal gets. `auto` reads the
-// terminal, and nothing else: pixels want a terminal that draws
-// placeholder cells and a cell size in pixels to cut the picture to.
-// Everything else is cells — a terminal that draws no placeholders, and a
-// terminal that draws them but would not say how big a cell is, which is
-// what a pipe looks like. Cells is not the fallback in the sense of the
-// lesser thing: it is what most terminals get, and it is held to the same
-// bar as the best box drawing anyone has made of a graph.
+// hookForm answers what the display hook makes of a fence. The place
+// decides, and nothing about the terminal itself does: drawer is for kitty
+// and ghostty, and a cell size the terminal did not name is cut for
+// pixel.AssumedCell, which both of them fit into the box keeping its
+// aspect.
 //
-// The list is pixel.Placeholders and it lives there alone — one predicate,
-// read by the gate and by the doctor, so a terminal joins the rung in one
-// place. ghostty joined it on 2026-09-06, measured on the rig: its
-// placeholder cells hold streaming, complete and scrolled, inside tmux and
-// out.
+//	stdout not the terminal                  source
+//	GNU screen, or mosh                      glyphs
+//	a background job:
+//	  images forced                          module
+//	  a viewer behind tmux, screen or mosh   glyphs
+//	  nobody watching                        glyphs
+//	anything else                            picture
 //
-// Everything the judgement needs is what the run already knows, so it can
-// be read — and tested — without a terminal anywhere near it.
-func pickRung(want rung, name string, geom term.Geom) rung {
-	if want != rungAuto {
-		return want
+// A stdout that is not the terminal is `claude -p > file` or a pipe: the
+// escape and the placeholders would be written into the file where the
+// source was (measured, 2.1.293), and a pipe is text for a program, so the
+// fence stays as the model wrote it. Under screen drawer has no
+// passthrough to wrap the escape in, and mosh passes none (term.Mosh).
+// tmux in front of claude is not on the table: its wire is asked about in
+// drawPixels, and a closed one is a notice there.
+//
+// A background job is a worker on a pty CC's bg-pty-host owns, and
+// `claude attach` copies its bytes to a window. Measured 2026-10-08, CC
+// 2.1.293, kitty 0.48.2: the hook's picture draws live there and is a
+// blank box after attaching from a fresh window, which never saw the
+// escape; CC's own Image, forced, draws in the attached window and is sent
+// again on a fresh attach. So where CC is forced to draw one, the hook
+// leaves every fence as it arrived, whoever is watching, and the module
+// draws it: an Image, or the glyphs for a viewer no Image reaches
+// (elementForm). Not forced, CC draws no Image in a job and the hook's
+// picture is the one there is, for whoever is watching as it streams;
+// with nobody watching it is a blank box for everyone who attaches later,
+// and the glyphs are drawn instead. Neither route reaches a viewer behind
+// tmux, screen or mosh: the worker cannot see that viewer's tmux to wrap
+// for it, and CC writes its Image bare, which tmux eats into its status
+// line (measured, 2.1.293, tmux 3.7c). There the glyphs are drawn too.
+//
+// The viewers come and go while a reply streams, and every delta is a
+// process of its own that reads them again (term.Watching). So the
+// viewers decide nothing until a fence is drawn: a forced job's form does
+// not read them at all, and every form that does holds the fence the same
+// way and is asked when it closes. A form that turned from held to left
+// mid-fence would drop the text held so far. A window that attaches after
+// the hook drew is not asked about.
+//
+// Everything the judgement needs is in the place, so it can be read — and
+// tested — without a terminal anywhere near it.
+func hookForm(at place) form {
+	switch {
+	case !at.tty:
+		return formSource
+	case at.screen, at.mosh:
+		return formGlyphs
+	case !at.bg:
+		return formPicture
+	case at.forced:
+		return formModule
+	case at.watch == term.ViewBehind, at.watch == term.ViewNobody:
+		return formGlyphs
 	}
-	if pixel.Placeholders(name) && geom.OK() {
-		return rungPixels
-	}
-	return rungCells
+	return formPicture
 }
 
-func (r run) pickRung() rung {
-	return pickRung(r.rung, r.term, r.geom)
+func (r run) hookForm() form {
+	return hookForm(r.at)
 }

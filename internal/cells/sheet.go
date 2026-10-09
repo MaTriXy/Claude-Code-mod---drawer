@@ -85,8 +85,7 @@ var ladder = []gaps{{0, 0}, {1, 1}, {2, 2}, {4, 3}, {8, 5}}
 // Nothing short is ever drawn. A drawing missing one edge says the two
 // nodes it joined are not joined, and says it with the same confidence
 // as the rest of the picture; there is nothing on the page for a reader
-// to notice. The source under a notice is the honest answer, and it is
-// the same answer the pixels rung gives.
+// to notice. The source under a notice is the honest answer.
 func Draw(g *layout.Graph, width, maxRows int) []string {
 	if g == nil || len(g.Nodes) == 0 {
 		return nil

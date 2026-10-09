@@ -1,5 +1,5 @@
-// size.go — the parent's terminal: how big it is, what it is called, and
-// where its output goes.
+// size.go — the parent's terminal: how big it is, what it is called,
+// where its output goes, and what kind of claude is writing to it.
 //
 // The one genuinely awkward part of standing here. A command hook has no
 // controlling terminal: fds 0/1/2 are pipes and /dev/tty fails. But the
@@ -28,11 +28,11 @@ import (
 // TIOCGWINSZ carries the window's pixel size beside its cell size, so the
 // answer is already there and does not have to be asked for with an escape
 // and waited on. Zero means the terminal did not answer — an ordinary thing
-// for a terminal to do — and reads here as no pixels.
+// for a terminal to do — and a picture is then cut for an assumed cell.
 type Geom struct{ CellW, CellH int }
 
 // OK says the terminal answered with a cell size. Zero on either axis is
-// no answer, and every rung above the glyphs reads that as no pixels.
+// no answer, and a picture is then cut for pixel.AssumedCell.
 func (g Geom) OK() bool { return g.CellW > 0 && g.CellH > 0 }
 
 // WidthFrom says which of the three answers the column count is. A drawing
@@ -61,9 +61,21 @@ func (f WidthFrom) String() string {
 
 // Size is what the window says about itself: its columns, the pixel size of
 // a cell where the terminal reports one, and which of the three answers the
-// columns are.
+// columns are. The window is the one claude draws on, its stdout, and its
+// stdin where stdout answers nothing: `echo … | claude -p` draws on a
+// window it reads no size from on fd 0, and `claude -p > file` has a
+// window on fd 0 whose width is still the one the source was written for.
 func Size() (cols int, g Geom, from WidthFrom) {
-	if f, err := os.Open(parentTTY()); err == nil {
+	for _, tty := range []string{TTYOut(), parentTTY()} {
+		// Only a device is opened: opening a pipe or a fifo by its /proc
+		// link is joining it.
+		if fi, err := os.Stat(tty); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+			continue
+		}
+		f, err := os.Open(tty)
+		if err != nil {
+			continue
+		}
 		if ws, err := unix.IoctlGetWinsize(int(f.Fd()), unix.TIOCGWINSZ); err == nil && ws.Col > 0 {
 			cols, from = int(ws.Col), FromTTY
 			if ws.Xpixel > 0 && ws.Ypixel > 0 && ws.Row > 0 {
@@ -71,6 +83,9 @@ func Size() (cols int, g Geom, from WidthFrom) {
 			}
 		}
 		f.Close()
+		if from == FromTTY {
+			break
+		}
 	}
 	if cols == 0 {
 		if v, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil && v > 0 {
@@ -90,11 +105,11 @@ func Size() (cols int, g Geom, from WidthFrom) {
 // Under tmux TERM is tmux's own and names no terminal at all, so the answer
 // is the terminal behind it — asked of tmux, which knows which client is
 // attached to this pane; mux.go says how, and why a mark in the environment
-// is not that. The name that comes back is that client's own TERM, so
-// everything downstream reads one kind of name and no rung has to know
-// there was a multiplexer. The context is the run's: asking tmux is running
-// somebody else's program, and it is bounded by the same deadline the
-// drawing is.
+// is not that. The name that comes back is that client's own TERM, which
+// -doctor prints; nothing that draws reads it. The walk that asks is also the one
+// that finds every level of tmux, which is why it is asked before Levels.
+// The context is the run's: asking tmux is running somebody else's
+// program, and it is bounded by the same deadline the drawing is.
 func Name(ctx context.Context) string {
 	if Tmux() {
 		if n := behindTmux(ctx); n != "" {
@@ -109,3 +124,34 @@ func Name(ctx context.Context) string {
 	}
 	return parentEnv("TERM")
 }
+
+// Background says the parent is a background job's worker: `claude --bg`,
+// /bg, the job `claude attach` shows. Its terminal is a pty CC's
+// bg-pty-host owns, and what reaches a real window is whatever attach
+// copies across at the time. The worker carries CLAUDE_CODE_SESSION_KIND=bg
+// and CC scrubs it from a hook's environment; measured 2026-10-08, CC
+// 2.1.293, read from the worker's environ, a fresh worker's and one
+// claimed from the daemon's bg-spare both. The hook's own environment is
+// asked first, for a CC that stops scrubbing it.
+func Background() bool {
+	const k = "CLAUDE_CODE_SESSION_KIND"
+	return os.Getenv(k) == "bg" || parentEnv(k) == "bg"
+}
+
+// Forced says CLAUDE_CODE_FORCE_TERMINAL_IMAGES is set: CC draws its own
+// Image where it would otherwise refuse to, a background job among them.
+// Measured 2026-10-08, CC 2.1.293: set in settings.json's env block, or
+// on claude's own command line, it reaches the hook's own environment,
+// a background worker's hook among them. claude's environ is read after,
+// for a CC that scrubs it the way it scrubs the session kind.
+func Forced() bool {
+	const k = "CLAUDE_CODE_FORCE_TERMINAL_IMAGES"
+	return os.Getenv(k) != "" || parentEnv(k) != ""
+}
+
+// Screen says GNU screen is between claude and the terminal: STY, which
+// screen sets in every window it opens. Claude Code draws no Image where
+// it is set, read from the 2.1.283 binary, and drawer has no wrap for
+// screen's passthrough. Nothing is measured under screen: none is on the
+// rig.
+func Screen() bool { return env("STY") != "" }

@@ -105,7 +105,7 @@ func (m Mask) Vert() bool  { return m.Has(North) || m.Has(South) }
 // Arms drops the rounding and leaves the lines.
 func (m Mask) Arms() Mask { return m &^ roundBit }
 
-// vocabulary — every glyph this rung draws, by the arms it makes.
+// vocabulary — every glyph box drawing draws, by the arms it makes.
 // N E S W; "." none, "l" light, ":" dashed, "h" heavy, "=" double.
 //
 // A cell with one arm reads as the whole line it continues rather than
@@ -255,14 +255,14 @@ func (m Mask) promote(s Style) Mask {
 }
 
 // Arrow is the head that points d. These four are font-drawn in every
-// monospace face this rung has been put in front of, and a head is the
+// monospace face box drawing has been put in front of, and a head is the
 // one mark in the drawing that has to be unmistakable.
 func Arrow(d Dir) rune { return arrows[d] }
 
 var arrows = [4]rune{'▲', '▶', '▼', '◀'}
 
 // Alphabet is every rune a box drawing spends on a line, a corner, a
-// junction, a crossing, a border or an arrowhead — this rung's own and
+// junction, a crossing, a border or an arrowhead — box drawing's own and
 // the ones graph-easy draws with, because both are read by the same
 // reader. A label made of these is a label a reader takes for a drawing:
 // the words have to be told apart from the picture by their runes alone,

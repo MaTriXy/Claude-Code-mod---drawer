@@ -5,11 +5,11 @@
 # of the reply is read off DRAWER_TEE.
 #
 #   demo/record.sh session "PROMPT" [claude args...]   the video, mp4 and gif: the prompt typed in, the reply
-#   demo/record.sh still RUNG         one still: demo/graph.dot fed back, on RUNG
+#   demo/record.sh still              one still: demo/graph.dot fed back, as a picture
 #
 # The session runs whatever drawer is installed — what a stranger has. A
 # still runs this checkout, --plugin-dir with the user's settings off so
-# the installed plugin stays out of it, on the rung DRAWER_RENDER names.
+# the installed plugin stays out of it.
 # Everything lands in demo/out/; the trim and the crops are at the end.
 #
 # A ~/.claude/CLAUDE.md is read by the session too, and the model may act
@@ -98,25 +98,21 @@ session)
 		"$out/session.gif"
 	;;
 still)
-	r=$2
-	DRAWER_RENDER=$r launch "$r" --plugin-dir "$here/.." --setting-sources project,local \
+	launch still --plugin-dir "$here/.." --setting-sources project,local \
 		"Put exactly this graph in a \`\`\`dot fence, nothing else:
 
 $(cat "$here/graph.dot")"
-	reply_done "$r"
+	reply_done still
 	sleep 2.5
-	maim -i "$wid" "$out/$r-full.png"
+	maim -i "$wid" "$out/still-full.png"
 	kill $kpid
 	# the crop: the band below the reply's bullet, trimmed to the drawing,
-	# 24px of ground around. The band is where the drawing sat in that take —
-	# the cells one starts 36px in, past the bullet, which sits level with
-	# the drawing's top row.
-	case $r in cells) band=1244x410+36+235 ;; *) band=1280x260+0+240 ;; esac
-	magick "$out/$r-full.png" -crop "$band" +repage -fuzz 6% -trim +repage \
-		-bordercolor '#0a0a0a' -border 24 "$out/$r.png"
+	# 24px of ground around. The band is where the drawing sat in that take.
+	magick "$out/still-full.png" -crop 1280x260+0+240 +repage -fuzz 6% -trim +repage \
+		-bordercolor '#0a0a0a' -border 24 "$out/still.png"
 	;;
 *)
-	echo "usage: demo/record.sh session \"PROMPT\" | still pixels|cells" >&2
+	echo "usage: demo/record.sh session \"PROMPT\" | still" >&2
 	exit 2
 	;;
 esac

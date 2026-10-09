@@ -1,10 +1,10 @@
-// cells.go — the cells rung's canvas: box-drawing characters, any terminal.
+// cells.go — box drawing's canvas: box-drawing characters, any terminal.
 //
 //	```dot
 //	digraph { rankdir=LR; A -> B -> C }
 //	```
 //
-// This is the surface every drawing on this rung is made on, and the
+// This is the surface every box drawing is made on, and the
 // whole of its vocabulary: lines with a style per side, boxes square or
 // rounded or framed round a cluster or ruled into a record's fields,
 // arrowheads, text laid by the terminal's own width rules, and a colour
