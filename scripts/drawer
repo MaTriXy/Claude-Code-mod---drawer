@@ -5,11 +5,12 @@
 #                     in place, then print what a model should know —
 #                     stdout of this event goes into the model's context.
 #   drawer hook       MessageDisplay: the payload on stdin, the drawing out.
-#   drawer element N [I]
-#                     the hooks module's ui.render: one fence's DOT on
+#   drawer element N [I [TAG]]
+#                     the hooks module's ui.render: one fence's source on
 #                     stdin, its drawing out as JSON, for a screen N
 #                     columns wide and a fence indented I columns (0 when
-#                     not given). Exits 1 when no binary is found.
+#                     not given), in the language TAG names: dot when not
+#                     given, pikchr or svg. Exits 1 when no binary is found.
 #   drawer list N [I] the hooks module's list drawer: one list block on
 #                     stdin, its rows out as JSON, wrapped for a screen N
 #                     columns wide standing I columns in. Found the same
@@ -78,12 +79,12 @@
 # through its parent, and its parent has to be claude.
 
 # release: rewritten by scripts/release.sh; the pins for this version's binaries.
-release=0.4.1
+release=0.5.0
 release_url=https://github.com/sureffi/drawer/releases/download
-sha_darwin_amd64=24d3086988a2bc02b6601de33d7fd13bcef2f4c4d9bc841a991f46a7f4ccf45e
-sha_darwin_arm64=f64940e1a3c5fee9ce464c9b2edf1dc6bae8d7d82a8f0d16dba4dcb0d073de6e
-sha_linux_amd64=3ee7d8dfa02ffe8c4f27731f27bacee4318f9801614957098af91400a53465ff
-sha_linux_arm64=5837f39a5b3c5e4ed2df0eed77f7b158f1b91fc3bfd75b8e56f4025b63cb426c
+sha_darwin_amd64=5bbf8842e8ba835237b3dcb3c217e6518a7c444dd30b861bebdc4526a86317c5
+sha_darwin_arm64=095035af086d13dc5db3d7a492e17e657d206862718d8d2acadb703a8cd65142
+sha_linux_amd64=b91a1a7e56de7af41786041e1aefd1ed22511aafd8b82c2b7a14f5ebb43e6236
+sha_linux_arm64=65ad9f13d2551ef6896cc4f2334843ec5220bc1df63d487a6b9c8531dcd11912
 # release end
 
 mode=$1
@@ -179,6 +180,7 @@ element | list | rail)
 		cols=${2:-0}
 		indent=${3:-0}
 		args="-$mode -cols $cols -indent $indent"
+		[ "$mode" = element ] && [ -n "$4" ] && args="$args -tag $4"
 	fi
 	# $args is this script's own flags, numbers included; word splitting
 	# is the point.
@@ -205,7 +207,7 @@ element | list | rail)
 	exit 1
 	;;
 *)
-	echo "usage: drawer session|hook|element COLUMNS [INDENT]|list COLUMNS [INDENT]|rail" >&2
+	echo "usage: drawer session|hook|element COLUMNS [INDENT [TAG]]|list COLUMNS [INDENT]|rail" >&2
 	exit 2
 	;;
 esac

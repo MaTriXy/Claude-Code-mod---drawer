@@ -28,12 +28,12 @@ import (
 // hookForm has already read the place; what is left to fail is the cut,
 // the tmux wire, and the write, and each says so in words a notice can
 // carry.
-func (r run) drawPixels(ctx context.Context, src string, width int) ([]string, error) {
-	png, p, err := pixel.Cut(ctx, r.theme.get(ctx), src, width, r.geom)
+func (r run) drawPixels(ctx context.Context, tag, src string, width int) ([]string, error) {
+	png, p, err := r.cut(ctx, tag, src, width)
 	if err != nil {
 		return nil, err
 	}
-	id := pixel.ImageID(p.Src, p.Cols, p.Rows)
+	id := p.ID()
 	// tmux drops a passthrough nobody allowed, and a dropped picture looks
 	// exactly like no picture: the cells arrive and stay empty. Ask for it
 	// before the escape goes out, say so where a note can be read, and where
@@ -59,6 +59,15 @@ func (r run) drawPixels(ctx context.Context, src string, width int) ([]string, e
 	}
 	r.recordPicture(ctx, p)
 	return pixel.PlaceholderRows(id, p.Cols, p.Rows), nil
+}
+
+// cut is the picture for a fence in its language: graphviz's for a
+// graph, the markup painter's for pikchr and svg.
+func (r run) cut(ctx context.Context, tag, src string, width int) ([]byte, pixel.Picture, error) {
+	if tag == "dot" {
+		return pixel.Cut(ctx, r.theme.get(ctx), src, width, r.geom)
+	}
+	return pixel.CutMarkup(ctx, r.theme.get(ctx), tag, src, width, r.geom)
 }
 
 // The ways a cut picture fails to reach the terminal.

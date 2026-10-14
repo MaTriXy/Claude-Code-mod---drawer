@@ -101,6 +101,16 @@ func (r run) repaintPictures(ctx context.Context, tty string) int {
 		return 0
 	}
 	for _, p := range l.Pictures {
+		if p.Tag == pixel.TagSVG {
+			continue // the model's colours: no theme in it to switch
+		}
+		if p.Tag != "" {
+			png, err := pixel.FitMarkup(ctx, r.theme.get(ctx), p)
+			if err == nil && pixel.Send(ctx, tty, png, p.ID(), p.Cols, p.Rows, r.mux) {
+				n++
+			}
+			continue
+		}
 		d, err := pixel.RenderThemed(ctx, r.theme.get(ctx), p.Src, pixel.FontPt(p.Geom.CellW), p.Rankdir)
 		if err != nil {
 			continue

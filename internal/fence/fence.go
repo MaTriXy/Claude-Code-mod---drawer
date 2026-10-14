@@ -9,13 +9,14 @@
 // prose — sessions about this code are mostly that, and a scan for the
 // substring swallowed the sentence it appeared in.
 //
-// Every fence is tracked and only a graph's is drawn. A fence labelled
+// Every fence is tracked and only a picture's is drawn. A fence labelled
 // `dot` or `graphviz` is a graph's, whatever is in it — the label is the
 // model's word, and a graph that will not draw gets told why. An
 // unlabelled fence is a graph's when its first line opens one, `digraph {`
-// or `graph {`, and prose otherwise. A fence labelled anything else is
-// streamed through as it arrives, and so is everything inside it, its
-// closer the only thing watched for.
+// or `graph {`, and prose otherwise. A fence labelled `pikchr` or `svg` is
+// a picture in that language, by its label alone (Opener.Tag). A fence
+// labelled anything else is streamed through as it arrives, and so is
+// everything inside it, its closer the only thing watched for.
 //
 // What holding a fence costs, stated plainly: suppressed deltas are content
 // taken off the screen on the promise of putting something better back. If
@@ -26,6 +27,8 @@ package fence
 
 import (
 	"context"
+	"encoding/xml"
+	"io"
 	"regexp"
 	"strings"
 
@@ -70,10 +73,26 @@ func (f Opener) Closes(line string) bool {
 	return len(t) >= len(f.Run) && strings.Trim(t, f.Run[:1]) == ""
 }
 
-// labelled says the fence was declared a graph's; unlabelled, that its
-// first line will have to say.
-func (f Opener) labelled() bool   { return f.Info == "dot" || f.Info == "graphviz" }
+// labelled says the fence was declared a picture's; unlabelled, that its
+// first line will have to say whether it is a graph's.
+func (f Opener) labelled() bool {
+	switch f.Info {
+	case "dot", "graphviz", "pikchr", "svg":
+		return true
+	}
+	return false
+}
 func (f Opener) unlabelled() bool { return f.Info == "" }
+
+// Tag is the language a fence of ours is drawn from: pikchr or svg by its
+// label, and dot for a graph's, labelled dot or graphviz or unlabelled.
+func (f Opener) Tag() string {
+	switch f.Info {
+	case "pikchr", "svg":
+		return f.Info
+	}
+	return "dot"
+}
 
 // State is the transducer's half-finished work between two deltas: what
 // has arrived and not been decided on, and the fence being captured. The
@@ -161,8 +180,9 @@ func firstText(body string) string {
 // is the product: given one complete fence source and the cells its fence
 // is indented by, it answers the rows that replace the fence, or nil to
 // leave it exactly as it arrived; the rows come back standing in that
-// indent. The hook passes drawBlock at the terminal's width; the oracle
-// and the laws pass their own.
+// indent. The fence it is asked about is st.Fence, whose Tag is the
+// language the source is in. The hook passes drawFence at the terminal's
+// width; the oracle and the laws pass their own.
 //
 // The one law it must not break: **everything it emits is a substring of
 // what it was handed.** An earlier version rebuilt lines with strings.Join
@@ -326,20 +346,17 @@ func Stream(ctx context.Context, delta string, final bool, st *State, emit func(
 }
 
 // holdLines moves Buf into Held one whole line at a time, the held source
-// asked first, and draws the graph at the first line that finishes it. A
-// graph is finished only on the line that carries its closing brace, so a
-// line with no brace on it is not asked about.
+// asked first, and draws the picture at the first line that finishes it
+// (finished).
 func holdLines(ctx context.Context, st *State, final bool, emit func(string, int) []string, out *strings.Builder) bool {
 	for {
 		held := strings.TrimSuffix(st.Held, "\n")
-		if strings.Contains(held[strings.LastIndexByte(held, '\n')+1:], "}") {
-			if src := Body(st.Held, st.Fence); layout.Complete(ctx, src) {
-				if rows := emitIn(st.Fence, src, emit); rows != nil {
-					out.WriteString(strings.Join(rows, "\n"))
-					st.InFence, st.Ours, st.Held = false, false, ""
-					st.PendingClose = true
-					return true
-				}
+		if src, ok := finished(ctx, st.Fence, st.Held, held[strings.LastIndexByte(held, '\n')+1:]); ok {
+			if rows := emitIn(st.Fence, src, emit); rows != nil {
+				out.WriteString(strings.Join(rows, "\n"))
+				st.InFence, st.Ours, st.Held = false, false, ""
+				st.PendingClose = true
+				return true
 			}
 		}
 		n := strings.IndexByte(st.Buf, '\n') + 1
@@ -351,6 +368,63 @@ func holdLines(ctx context.Context, st *State, final bool, emit func(string, int
 		}
 		st.Held += st.Buf[:n]
 		st.Buf = st.Buf[n:]
+	}
+}
+
+// finished is a held fence's source where it is whole before its closer,
+// last being the held text's last line. A graph is finished when graphviz
+// reads it, which it can only on the line that carries the closing brace,
+// so a line with no brace on it is not asked about. An svg is finished
+// when its root element has closed with nothing but space after it, which
+// it can only on a line with a >. pikchr has no such answer — every
+// prefix of a picture is a picture — and a ```pikchr fence is drawn at its
+// closer.
+func finished(ctx context.Context, f Opener, held, last string) (string, bool) {
+	switch f.Tag() {
+	case "dot":
+		if !strings.Contains(last, "}") {
+			return "", false
+		}
+		src := Body(held, f)
+		return src, layout.Complete(ctx, src)
+	case "svg":
+		if !strings.Contains(last, ">") {
+			return "", false
+		}
+		src := Body(held, f)
+		return src, wholeElement(src)
+	}
+	return "", false
+}
+
+// wholeElement says the markup is one element, opened and closed, with
+// nothing after it but space and comments: XML that has finished.
+func wholeElement(src string) bool {
+	d := xml.NewDecoder(strings.NewReader(src))
+	depth, closed := 0, false
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			return closed
+		}
+		if err != nil {
+			return false
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if closed {
+				return false
+			}
+			depth++
+		case xml.EndElement:
+			if depth--; depth == 0 {
+				closed = true
+			}
+		case xml.CharData:
+			if closed && strings.TrimSpace(string(t)) != "" {
+				return false
+			}
+		}
 	}
 }
 

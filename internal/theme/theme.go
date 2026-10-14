@@ -195,6 +195,22 @@ func (t *Theme) Rail() string { return hexColour(t.Graph["fontcolor"]) }
 // background's seat, read back the same way.
 func (t *Theme) Fill() string { return hexColour(t.Node["fillcolor"]) }
 
+// Stroke is a line's paint in this theme, for a picture graphviz does not
+// draw: the node outline's colour, the seat ClaudeDOT writes the accent
+// into, else the edge's. Empty where neither says it as a colour markup
+// can carry.
+func (t *Theme) Stroke() string {
+	if c := hexColour(t.Node["color"]); c != "" {
+		return c
+	}
+	return hexColour(t.Edge["color"])
+}
+
+// Text is type's paint in this theme, for a picture graphviz does not
+// draw: the node label's colour. Empty where it is not one markup can
+// carry.
+func (t *Theme) Text() string { return hexColour(t.Node["fontcolor"]) }
+
 // Face is what the theme asked the picture to be set in: the fontname of
 // whichever kind declares one, or "monospace", which names no file and so
 // leaves the picture in the Go Mono the binary carries.

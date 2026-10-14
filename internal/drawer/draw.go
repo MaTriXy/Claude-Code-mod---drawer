@@ -42,11 +42,19 @@ import (
 	"github.com/sureffi/drawer/internal/term"
 )
 
-// drawBlock turns one fence source into the rows that replace it, or nil
-// to leave the fence exactly as it arrived. A picture that will not draw
-// still says why: the notice rides above the source, so a typo and a
-// narrow window stop looking alike.
+// drawBlock turns one graph's source into the rows that replace its
+// fence, or nil to leave the fence exactly as it arrived (drawFence).
 func (r run) drawBlock(ctx context.Context, src string, width int) []string {
+	return r.drawFence(ctx, "dot", src, width)
+}
+
+// drawFence turns one fence source, in the language its tag names, into
+// the rows that replace it, or nil to leave the fence exactly as it
+// arrived. A picture that will not draw still says why: the notice rides
+// above the source, so a typo and a narrow window stop looking alike.
+// Markup has no box drawing (pixel's markup.go), so behind the wall a
+// pikchr or an svg is that notice too.
+func (r run) drawFence(ctx context.Context, tag, src string, width int) []string {
 	if width <= 0 {
 		width = 100
 	}
@@ -54,12 +62,18 @@ func (r run) drawBlock(ctx context.Context, src string, width int) []string {
 	case formSource, formModule:
 		return nil
 	case formGlyphs:
+		if tag != "dot" {
+			if rows := noticeOver(noGlyphs(tag), src, width); rows != nil {
+				return fenced(rows)
+			}
+			return nil
+		}
 		if rows, _ := glyphRows(ctx, src, width); rows != nil {
 			return fenced(rows)
 		}
 		return nil
 	}
-	rows, err := r.drawPixels(ctx, src, width)
+	rows, err := r.drawPixels(ctx, tag, src, width)
 	if err != nil {
 		rows = noticeOver(notice.Reason(err), src, width)
 	}
@@ -80,6 +94,12 @@ func noticeOver(reason, src string, width int) []string {
 	}
 	rows := append(box, "")
 	return append(rows, strings.Split(strings.TrimSuffix(src, "\n"), "\n")...)
+}
+
+// noGlyphs is why a fence that ends in markup is its source behind the
+// wall: there is no picture here, and markup has no box drawing.
+func noGlyphs(tag string) string {
+	return "no picture reaches this screen, and " + tag + " has no box drawing"
 }
 
 // The fence a drawing is handed back in: opened as text, closed bare.

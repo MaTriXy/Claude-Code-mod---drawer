@@ -1,0 +1,24 @@
+# The SVG painter drawer carries: resvg, compiled to wasm32-unknown-unknown
+# and run in process over wazero (internal/svg). Built by scripts/blobs.sh.
+[package]
+name = "drawer-resvg"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "lib.rs"
+
+# text and nothing else: no system fonts, no memory-mapped fonts and no
+# jpeg, gif or webp. The fonts are the ones the binary hands over, and a
+# wasm module has no file system to find others in.
+[dependencies]
+resvg = { version = "=0.48.1", default-features = false, features = ["text"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

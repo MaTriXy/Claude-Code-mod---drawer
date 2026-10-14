@@ -17,17 +17,24 @@ import (
 	"github.com/sureffi/drawer/internal/theme"
 )
 
-// runPNG draws a DOT file the way the hook would for a terminal `width`
-// cells wide with cells of `geom` pixels, and writes the picture to a file:
-// a theme, or a graph, looked at without a session. Nonzero when there is
-// no picture, with the reason on stderr.
+// runPNG draws a DOT file the way the hook would (runFilePNG).
 func (r run) runPNG(ctx context.Context, dotPath, pngPath string, width int, geom term.Geom) int {
-	src, err := os.ReadFile(dotPath)
+	return r.runFilePNG(ctx, "dot", dotPath, pngPath, width, geom)
+}
+
+// runFilePNG draws a DOT, pikchr or SVG file, as tag says, the way the
+// hook would for a terminal `width` cells wide with cells of `geom`
+// pixels, and writes the picture to a file: a theme, or a picture, looked
+// at without a session. Nonzero when there is no picture, with the reason
+// on stderr.
+func (r run) runFilePNG(ctx context.Context, tag, path, pngPath string, width int, geom term.Geom) int {
+	src, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "drawer:", err)
 		return 1
 	}
-	png, p, err := pixel.Cut(ctx, r.theme.get(ctx), string(src), width, geom)
+	r.geom = geom
+	png, p, err := r.cut(ctx, tag, string(src), width)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "drawer:", err)
 		return 1

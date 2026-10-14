@@ -153,7 +153,7 @@ func (r run) runHook(ctx context.Context) int {
 	defer done()
 	before := st
 	text := fence.Stream(ctx, in.Delta, in.Final, &st, func(src string, indent int) []string {
-		return r.drawBlock(ctx, src, width-indent)
+		return r.drawFence(ctx, st.Fence.Tag(), src, width-indent)
 	})
 	st.Next = max(st.Next, in.Index+1)
 	saveState(in.MessageID, st, in.Final)
@@ -173,7 +173,8 @@ func (r run) runHook(ctx context.Context) int {
 
 // sessionContext is what a model should know at the start of a session, for a
 // SessionStart hook to hand it: that a ```dot fence in a reply is drawn in
-// place, and what this place draws it as, which is what a graph should be
+// place — and where a picture reaches, a ```pikchr and an ```svg fence
+// too — and what this place draws it as, which is what a graph should be
 // written for. Without it a model that has never heard of the hook writes
 // mermaid, or boxes out of hyphens, and neither is a picture. Where the
 // hook leaves the fence to the module, the module's form is the one that
@@ -186,13 +187,16 @@ func (r run) sessionContext() string {
 	}
 	const write = "For any diagram, write graphviz DOT in a ```dot fence, not mermaid and not ASCII art."
 	const shape = " Up to about a dozen nodes it draws as written; past that it goes top-down and tall."
+	const more = " Where you would place things yourself, a ```pikchr fence (the PIC language) draws too, in the theme; " +
+		"an ```svg fence draws its markup as written, on the terminal's own ground, text in a monospace face."
+	const only = " ```pikchr and ```svg fences have no box drawing and show as source here."
 	switch how {
 	case formPicture:
-		return "drawer: a ```dot fence in a reply is drawn in place, as graphviz's own picture, so everything dot draws, draws. " + write + shape + "\n"
+		return "drawer: a ```dot fence in a reply is drawn in place, as graphviz's own picture, so everything dot draws, draws. " + write + shape + more + "\n"
 	case formGlyphs:
 		return "drawer: a ```dot fence in a reply is drawn in place, in box-drawing glyphs, in the colours the graph asks for: " +
 			"clusters, node shapes, records, multi-line labels, edge labels and dashed or heavy edges all draw; " +
-			"HTML labels print their markup, and a filled node draws its outline, not a block of paint. " + write + shape + "\n"
+			"HTML labels print their markup, and a filled node draws its outline, not a block of paint. " + write + shape + only + "\n"
 	}
 	return "drawer: a ```dot fence in a reply stays as DOT here, for this session's output is not a terminal. " + write + "\n"
 }

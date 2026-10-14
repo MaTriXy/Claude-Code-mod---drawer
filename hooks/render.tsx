@@ -1,5 +1,5 @@
-// render.tsx — the hooks module: a ```dot fence drawn on every screen
-// Claude Code draws a reply on, and a list drawn with rails — a dim
+// render.tsx — the hooks module: a ```dot, ```pikchr or ```svg fence
+// drawn on every screen Claude Code draws a reply on, and a list drawn with rails — a dim
 // vertical at each level's marker column, so a wrapped item's lines say
 // which marker they hang from.
 //
@@ -38,8 +38,9 @@ import type { Elements, EngineInterface, Register, RenderChildren } from 'claude
 // whole: a run of three or more backticks or tildes at the start of a
 // line, closed by a run of the same character at least as long with
 // nothing else on the line. A fence labelled dot or graphviz is a graph's;
-// an unlabelled one is when its first line opens a graph; any other is
-// somebody else's, and a ```dot quoted inside it is text.
+// an unlabelled one is when its first line opens a graph; one labelled
+// pikchr or svg is a picture in that language; any other is somebody
+// else's, and a ```dot quoted inside it is text.
 //
 // They are Go's character for character. A space is unicode.IsSpace's,
 // which strings.TrimSpace and strings.Fields cut at, and not JavaScript's
@@ -86,8 +87,14 @@ function columnsOf(indent: string) {
   return [...indent].filter((c) => c === ' ').length
 }
 
-// A stretch of a block: prose, or a graph's fence with its source cut out.
-type Part = { raw: string; src?: string; indent?: number; closed?: boolean }
+// A stretch of a block: prose, or a picture's fence with its source cut
+// out and the language it is in (drawer's Opener.Tag).
+type Tag = 'dot' | 'pikchr' | 'svg'
+type Part = { raw: string; src?: string; tag?: Tag; indent?: number; closed?: boolean }
+
+function tagOf(info: string): Tag {
+  return info === 'pikchr' || info === 'svg' ? info : 'dot'
+}
 
 // split cuts a block into stretches of prose and graphs, by line. Every
 // stretch keeps its lines exactly as they arrived, so a graph that will
@@ -110,11 +117,12 @@ function split(text: string): Part[] {
       .map((l) => (l.startsWith(f.indent) ? l.slice(f.indent.length) : l))
       .join('\n')
     const first = body.split('\n').find((l) => trimSpace(l) !== '') ?? ''
-    const ours = f.info === 'dot' || f.info === 'graphviz' || (f.info === '' && graphStart(trimSpace(first)))
+    const ours =
+      f.info === 'dot' || f.info === 'graphviz' || f.info === 'pikchr' || f.info === 'svg' || (f.info === '' && graphStart(trimSpace(first)))
     const end = closed ? j + 1 : lines.length
     if (ours) {
       if (i > prose) parts.push({ raw: lines.slice(prose, i).join('\n') })
-      parts.push({ raw: lines.slice(i, end).join('\n'), src: body, indent: columnsOf(f.indent), closed })
+      parts.push({ raw: lines.slice(i, end).join('\n'), src: body, tag: tagOf(f.info), indent: columnsOf(f.indent), closed })
       prose = end
     }
     i = end
@@ -152,20 +160,21 @@ type Drawing = (
 // attach` 67 s after the reply asked this module nothing and was sent the
 // Image drawn before. The theme is in the key, because a picture is
 // painted in it, and so is the indent, because the drawing is as wide as
-// the screen less it.
+// the screen less it, and so is the tag, because the same text is another
+// picture in another language.
 const drawn = new Map<string, { p: Promise<Drawing>; until: number }>()
 const drawnMost = 48
 const viewersMs = 1000
 
-function drawOnce($: EngineInterface, src: string, cols: number, indent: number, theme: string, door: 'element' | 'list' = 'element') {
-  const key = `${door}\u0000${theme}\u0000${cols}\u0000${indent}\u0000${src}`
+function drawOnce($: EngineInterface, src: string, cols: number, indent: number, theme: string, door: 'element' | 'list' = 'element', tag: Tag = 'dot') {
+  const key = `${door}\u0000${tag}\u0000${theme}\u0000${cols}\u0000${indent}\u0000${src}`
   const had = drawn.get(key)
   if (had && Date.now() < had.until) {
     drawn.delete(key)
     drawn.set(key, had)
     return had.p
   }
-  const entry = { p: drawElement($, src, cols, indent, door), until: Infinity }
+  const entry = { p: drawElement($, src, cols, indent, door, tag), until: Infinity }
   entry.p = entry.p.then((el) => {
     if (el.kind === 'none' && el.failed && drawn.get(key) === entry) drawn.delete(key)
     if (el.viewers) entry.until = Date.now() + viewersMs
@@ -183,10 +192,13 @@ function drawOnce($: EngineInterface, src: string, cols: number, indent: number,
 // finds no binary, which the next session start puts in place. A run past
 // runMs is killed by the engine, which rejects with "still running after";
 // that is a layout too slow to wait for, and it is a none for the session.
+// A fence that is not a graph's names its language last; a graph's names
+// none, which the wrapper reads as dot.
 const runMs = 15000
 
-async function drawElement($: EngineInterface, src: string, cols: number, indent: number, door: 'element' | 'list' = 'element'): Promise<Drawing> {
+async function drawElement($: EngineInterface, src: string, cols: number, indent: number, door: 'element' | 'list' = 'element', tag: Tag = 'dot'): Promise<Drawing> {
   const argv = [`${$.plugin.root}/scripts/drawer`, door, String(cols), String(indent)]
+  if (door === 'element' && tag !== 'dot') argv.push(tag)
   try {
     const { exitCode, stdout } = await $.process.run(argv, { stdin: src, timeoutMs: runMs })
     if (exitCode !== 0) return { kind: 'none', failed: true }
@@ -488,7 +500,7 @@ export const register: Register = (on) => {
 
     const cols = e.viewport?.columns ?? 0
     const theme = String((await $.settings.read()).theme ?? '')
-    const els = await Promise.all(parts.map((p) => (p.src === undefined ? null : drawOnce($, p.src, cols, p.indent ?? 0, theme))))
+    const els = await Promise.all(parts.map((p) => (p.src === undefined ? null : drawOnce($, p.src, cols, p.indent ?? 0, theme, 'element', p.tag))))
 
     // A graph that will not draw is prose again, and so is a notice on a
     // fence the reply never closed: that is a reply cut off, not a graph

@@ -13,7 +13,8 @@
 // and Text is glyphs in colour.
 //
 // So this door hands back one fence's drawing, as data, one JSON object on
-// stdout:
+// stdout. The fence is a graph's unless -tag names pikchr or svg, the
+// language the module read off its label:
 //
 //	{"kind":"image","png":"…","columns":40,"rows":9,"alt":"…"}
 //	{"kind":"text","lines":[[{"t":"╭──","c":"#d77757","d":true}, …], …]}
@@ -23,7 +24,8 @@
 // of two things and nothing else: the box drawing behind the wall
 // (wall.go), or, with "notice":true, a notice over the source, which a
 // fence the reply never closed does not get: that one is a reply cut off,
-// not a graph somebody got wrong. none is a fence that stays as it
+// not a graph somebody got wrong. Behind the wall a pikchr or an svg is
+// that notice, markup having no box drawing. none is a fence that stays as it
 // arrived. The picture travels as bytes, not as a file name: Claude Code
 // draws a named file only where the terminal reads files on this machine,
 // which a terminal across ssh does not, and bytes everywhere it draws a
@@ -65,7 +67,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/sureffi/drawer/internal/notice"
-	"github.com/sureffi/drawer/internal/pixel"
 	"github.com/sureffi/drawer/internal/term"
 )
 
@@ -113,8 +114,9 @@ const sourceMax = 1 << 20
 // runElement is the whole of the -element door: the source on stdin, one
 // element on stdout. cols is the screen's width in cells, as ui.render
 // reports it; zero or less reads the window, as the display hook does.
-// indent is the columns the fence stands in; less than zero is none.
-func (r run) runElement(ctx context.Context, cols, indent int) int {
+// indent is the columns the fence stands in; less than zero is none. tag
+// is the fence's language: dot, pikchr or svg.
+func (r run) runElement(ctx context.Context, tag string, cols, indent int) int {
 	b, err := io.ReadAll(io.LimitReader(os.Stdin, sourceMax))
 	if err != nil || !utf8.Valid(b) {
 		json.NewEncoder(os.Stdout).Encode(element{Kind: "none"})
@@ -129,7 +131,7 @@ func (r run) runElement(ctx context.Context, cols, indent int) int {
 		width = 100
 	}
 	src := string(b)
-	el := answerBy(ctx, func() element { return r.element(ctx, src, width) }, func() element { return outOfTime(src, width) })
+	el := answerBy(ctx, func() element { return r.elementOf(ctx, tag, src, width) }, func() element { return outOfTime(src, width) })
 	el.Viewers = r.at.bg && r.at.forced
 	json.NewEncoder(os.Stdout).Encode(el)
 	return 0
@@ -163,14 +165,23 @@ func outOfTime(src string, width int) element {
 	return textOf(noticeOver(notice.Reason(context.DeadlineExceeded), src, width), true)
 }
 
-// element draws one fence for a render hook, width columns wide: the
-// picture where Claude Code will draw one, the glyphs where it will not,
-// and a notice over the source where the picture fails.
+// element draws one graph's fence for a render hook (elementOf).
 func (r run) element(ctx context.Context, src string, width int) element {
+	return r.elementOf(ctx, "dot", src, width)
+}
+
+// elementOf draws one fence for a render hook, width columns wide, in the
+// language its tag names: the picture where Claude Code will draw one,
+// the glyphs where it will not — for markup, which has none, the notice
+// that says so — and a notice over the source where the picture fails.
+func (r run) elementOf(ctx context.Context, tag, src string, width int) element {
 	if r.elementForm() == formGlyphs {
+		if tag != "dot" {
+			return textOf(noticeOver(noGlyphs(tag), src, width), true)
+		}
 		return textOf(glyphRows(ctx, src, width))
 	}
-	el, err := r.image(ctx, src, min(width, imageMaxCells))
+	el, err := r.image(ctx, tag, src, min(width, imageMaxCells))
 	if err == nil {
 		return el
 	}
@@ -230,8 +241,8 @@ func (r run) elementForm() form {
 
 // image is the picture as an element: the same cut the display hook sends
 // down the tty, handed back as bytes for Claude Code to send.
-func (r run) image(ctx context.Context, src string, width int) (element, error) {
-	b, p, err := pixel.Cut(ctx, r.theme.get(ctx), src, width, r.geom)
+func (r run) image(ctx context.Context, tag, src string, width int) (element, error) {
+	b, p, err := r.cut(ctx, tag, src, width)
 	if err != nil {
 		return element{}, err
 	}

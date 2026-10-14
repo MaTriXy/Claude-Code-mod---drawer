@@ -314,3 +314,27 @@ describe('the binary is asked', () => {
     expect(await ui.find({ type: 'Text', text: shown(text, true) })).toBeDefined()
   })
 })
+
+describe('a fence in another language', () => {
+  test('a ```pikchr and an ```svg name their language last; a graph names none', async ($, on) => {
+    const argv: string[][] = []
+    on('ui.render', { component: 'AssistantMessage' }, async ($, e) => {
+      const { Text } = $.ui.resolve(e)
+      return <Text>{shown(e.props.text, e.props.isFirstOfReply)}</Text>
+    })
+    on('settings.read', async () => ({ value: {} }))
+    on('process.run', async (_, e) => {
+      const out = { stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      if (e.argv[1] !== 'element') return { value: { ...out, exitCode: 0, stdout: 'Linux\n' } }
+      argv.push(e.argv.slice(1))
+      return { value: { ...out, exitCode: 0, stdout: JSON.stringify(IMAGE) } }
+    })
+    const ui = await mount($, 'a\n\n```pikchr\nbox "x"\n```\n\nb\n\n```svg\n<svg xmlns="http://www.w3.org/2000/svg"/>\n```\n\nc\n\n```dot\ndigraph { a -> b }\n```')
+    expect(argv).toEqual([
+      ['element', '100', '0', 'pikchr'],
+      ['element', '100', '0', 'svg'],
+      ['element', '100', '0'],
+    ])
+    expect(await ui.find({ type: 'Text', text: /box "x"|<svg/ })).toBeUndefined()
+  })
+})

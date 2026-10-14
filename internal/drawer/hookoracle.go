@@ -71,9 +71,12 @@ func (r run) runDeltas(ctx context.Context, path string, w int) int {
 	// under; no ledger is written; and the cell is the one a terminal that
 	// named none is cut for.
 	r.at, r.mux, r.sess, r.geom = place{tty: true}, nil, "", pixel.AssumedCell
-	emit := func(src string, indent int) []string { return r.drawBlock(ctx, src, w-indent) }
 	var in, shown strings.Builder
-	var st fence.State
+	var st, whole fence.State
+	emitFor := func(st *fence.State) func(string, int) []string {
+		return func(src string, indent int) []string { return r.drawFence(ctx, st.Fence.Tag(), src, w-indent) }
+	}
+	emit := emitFor(&st)
 	// A recording is in the order the hook processes wrote it, which is the
 	// order Claude Code started them and not the order of the deltas —
 	// testdata/deltas-race.jsonl has the second before the first. The hook
@@ -125,9 +128,8 @@ func (r run) runDeltas(ctx context.Context, path string, w int) int {
 		return 1
 	}
 
-	var whole fence.State
 	var one string
-	once, err := r.painted(func() { one = fence.Stream(ctx, in.String(), true, &whole, emit) })
+	once, err := r.painted(func() { one = fence.Stream(ctx, in.String(), true, &whole, emitFor(&whole)) })
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "-deltas: %s: %v\n", path, err)
 		return 1
