@@ -9,8 +9,8 @@ streams.
 
 ## install
 
-    /plugin marketplace add sureffi/drawer
-    /plugin install drawer@drawer
+    /plugin marketplace add Sureffi/cyberware.sh
+    /plugin install drawer@cyberware
 
 Then ask for a graph. The model writes DOT; you see the picture.
 
@@ -78,7 +78,7 @@ there, Claude Code writes a picture tmux does not pass.
 `drawer -doctor` prints what this terminal gets and why: what the hook
 and the module make of a fence here. The binary the
 last session started with is linked at
-`~/.claude/plugins/data/drawer-drawer/drawer`.
+`~/.claude/plugins/data/drawer-cyberware/drawer`.
 
 ## theme
 
@@ -233,8 +233,8 @@ rebuilds is what the next reply runs. One without it gets a binary in its
 data directory at `SessionStart`: the release binary downloaded, or a
 `go build`.
 
-`/plugin marketplace add` on a checkout installs the release zip the
-marketplace names, not the checkout.
+The checkout carries no marketplace. An install comes from the shelf's,
+Sureffi/cyberware.sh, which names the release zip.
 
 `scripts/check.sh` is every check in one command: build, vet, a vet
 cross-compiled for macOS, the import graph held to a table and box drawing
@@ -271,8 +271,10 @@ so a downloaded or built binary is named for its version, and no version
 runs another's.
 
 `scripts/release.sh VERSION` builds the four binaries, pins their sums into
-the wrapper, zips the plugin, points the marketplace at the zip, commits,
-tags, pushes and creates the GitHub release.
+the wrapper, zips the plugin, commits, tags, pushes and creates the GitHub
+release, then prints the shelf entry: drawer's plugin entry for
+Sureffi/cyberware.sh's marketplace, the zip's url and sha256 in it. The
+release reaches an install when the shelf lands that entry.
 
 The tree, one binary and nine packages, every import pointing down:
 

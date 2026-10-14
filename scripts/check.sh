@@ -115,12 +115,11 @@ done
 stage "show-theme" ./bin/drawer -show-theme || true
 stage "context" ./bin/drawer -context || true
 
-# The plugin's manifest and marketplace, as Claude Code reads them, and the
+# The plugin's manifest and hooks, as Claude Code reads them, and the
 # hooks module's laws, run by Claude Code's own kit. Only where claude is on
 # the PATH; the files are still in the repo either way.
 if command -v claude >/dev/null 2>&1; then
   stage "plugin: validate" claude plugin validate . --strict || true
-  stage "plugin: validate hooks" claude plugin validate .claude-plugin/plugin.json --strict || true
   stage "plugin: module laws" claude plugin test . || true
 else
   say "plugin: validate" "skipped (no claude)"

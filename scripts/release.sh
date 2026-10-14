@@ -2,21 +2,24 @@
 # scripts/release.sh VERSION — the release, as one command.
 #
 # Four binaries, each carrying at link time the version it was built as, a
-# checksums file, the plugin zipped with all four inside, and the repo's own
-# marketplace pointed at the zip: what a stranger's `/plugin install
-# drawer@drawer` downloads, sha256 checked, with no Go, no build and nothing
-# on their machine. `drawer -version` then names what they have. The pins
-# for the bare binaries go into scripts/drawer, so a checkout that arrived
-# by git — an organisation pushing the plugin can only point at git —
-# downloads the same binary the zip would have carried and checks it against
-# the same sum.
+# checksums file, and the plugin zipped with all four inside: what a
+# stranger's `/plugin install drawer@cyberware` downloads, sha256 checked,
+# with no Go, no build and nothing on their machine. `drawer -version` then
+# names what they have. The pins for the bare binaries go into
+# scripts/drawer, so a checkout that arrived by git — an organisation
+# pushing the plugin can only point at git — downloads the same binary the
+# zip would have carried and checks it against the same sum.
+#
+# The marketplace is the shelf's, Sureffi/cyberware.sh, not this repo's.
+# The last thing printed is drawer's entry for it, the zip's url and sha256
+# in it; the release reaches an install when the shelf lands that entry.
 #
 # Order matters and is the reason this is a script: the binaries' sums go
 # into the wrapper, the wrapper goes into the zip, the zip's sum goes into
-# the marketplace, and the commit carries all three.
+# the shelf entry, and the commit carries the wrapper and the manifest.
 #
-#   scripts/release.sh 0.2.0             # build, rewrite, commit, tag, push, release
-#   DRAWER_RELEASE_DRY=1 scripts/release.sh 0.2.0   # build and rewrite; no git, no gh
+#   scripts/release.sh 0.2.0             # build, rewrite, commit, tag, push, release, entry
+#   DRAWER_RELEASE_DRY=1 scripts/release.sh 0.2.0   # build, rewrite, entry; no git, no gh
 #
 # Needs: go, gh (logged in), and a clean tree on main. A dry run leaves the
 # rewritten files in the tree for reading; `git checkout` takes them back.
@@ -101,13 +104,9 @@ with zipfile.ZipFile("../drawer-plugin.zip", "w", zipfile.ZIP_DEFLATED, compress
 fi
 echo "zipped drawer-plugin.zip $(du -h dist/drawer-plugin.zip | cut -f1)"
 
-# The marketplace: the repo's own, pointed at the zip.
-cat >.claude-plugin/marketplace.json <<JSON
-{
-  "name": "drawer",
-  "owner": { "name": "Sureffi", "email": "sureffi@proton.me" },
-  "description": "drawer, from its own repository.",
-  "plugins": [
+# The shelf entry: drawer in Sureffi/cyberware.sh's marketplace, pointed at
+# the zip. Printed last, for the shelf to land.
+entry=$(cat <<JSON
     {
       "name": "drawer",
       "source": {
@@ -118,12 +117,13 @@ cat >.claude-plugin/marketplace.json <<JSON
       "version": "$v",
       "description": "A \`\`\`dot fence in a reply is drawn in place."
     }
-  ]
-}
 JSON
+)
+shelf() { printf 'the shelf entry, for Sureffi/cyberware.sh .claude-plugin/marketplace.json:\n%s\n' "$entry"; }
 
 if [ -n "$dry" ]; then
-	echo "dry: dist/ built; scripts/drawer, plugin.json and marketplace.json rewritten; no git, no gh"
+	echo "dry: dist/ built; scripts/drawer and plugin.json rewritten; no git, no gh"
+	shelf
 	exit 0
 fi
 # The commit and the tag, unless a run before this one already made them:
@@ -132,7 +132,7 @@ fi
 if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
 	echo "tag v$v exists; uploading to it"
 else
-	git add .claude-plugin/plugin.json .claude-plugin/marketplace.json scripts/drawer
+	git add .claude-plugin/plugin.json scripts/drawer
 	git commit -q -m "drawer: release v$v"
 	git tag "v$v"
 	git push -q origin main "v$v"
@@ -150,7 +150,7 @@ fi
 # name was the one uploads.github.com refused, eight times out of eight on
 # v0.3.0, while one upload of it by hand went through at once.
 gh release view "v$v" >/dev/null 2>&1 || gh release create "v$v" --title "drawer v$v" \
-	--notes "\`/plugin marketplace add $repo\` then \`/plugin install drawer@drawer\`. The zip is the plugin with every binary inside; the bare binaries are what a git checkout downloads, checked against checksums.txt."
+	--notes "\`/plugin marketplace add Sureffi/cyberware.sh\` then \`/plugin install drawer@cyberware\`. The zip is the plugin with every binary inside; the bare binaries are what a git checkout downloads, checked against checksums.txt."
 sweep() {
 	gh api "repos/$repo/releases/tags/v$v" --jq '.assets[] | select(.state != "uploaded") | .id' |
 		while read -r id; do gh api -X DELETE "repos/$repo/releases/assets/$id" >/dev/null; done
@@ -163,3 +163,4 @@ until sweep; gh release upload "v$v" dist/drawer-* dist/checksums.txt --clobber;
 	sleep 60
 done
 echo "released v$v: $(gh release view "v$v" --json url --jq .url)"
+shelf
