@@ -62,12 +62,12 @@ func (r run) drawPixels(ctx context.Context, tag, src string, width int) ([]stri
 }
 
 // cut is the picture for a fence in its language: graphviz's for a
-// graph, the markup painter's for pikchr and svg.
+// graph, resvg's for an svg.
 func (r run) cut(ctx context.Context, tag, src string, width int) ([]byte, pixel.Picture, error) {
 	if tag == "dot" {
 		return pixel.Cut(ctx, r.theme.get(ctx), src, width, r.geom)
 	}
-	return pixel.CutMarkup(ctx, r.theme.get(ctx), tag, src, width, r.geom)
+	return pixel.CutSVG(ctx, r.theme.get(ctx), src, width, r.geom)
 }
 
 // The ways a cut picture fails to reach the terminal.

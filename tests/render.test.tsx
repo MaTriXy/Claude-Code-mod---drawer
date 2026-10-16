@@ -316,7 +316,7 @@ describe('the binary is asked', () => {
 })
 
 describe('a fence in another language', () => {
-  test('a ```pikchr and an ```svg name their language last; a graph names none', async ($, on) => {
+  test('an ```svg names its language last; a graph names none', async ($, on) => {
     const argv: string[][] = []
     on('ui.render', { component: 'AssistantMessage' }, async ($, e) => {
       const { Text } = $.ui.resolve(e)
@@ -329,12 +329,11 @@ describe('a fence in another language', () => {
       argv.push(e.argv.slice(1))
       return { value: { ...out, exitCode: 0, stdout: JSON.stringify(IMAGE) } }
     })
-    const ui = await mount($, 'a\n\n```pikchr\nbox "x"\n```\n\nb\n\n```svg\n<svg xmlns="http://www.w3.org/2000/svg"/>\n```\n\nc\n\n```dot\ndigraph { a -> b }\n```')
+    const ui = await mount($, 'b\n\n```svg\n<svg xmlns="http://www.w3.org/2000/svg"/>\n```\n\nc\n\n```dot\ndigraph { a -> b }\n```')
     expect(argv).toEqual([
-      ['element', '100', '0', 'pikchr'],
       ['element', '100', '0', 'svg'],
       ['element', '100', '0'],
     ])
-    expect(await ui.find({ type: 'Text', text: /box "x"|<svg/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /<svg/ })).toBeUndefined()
   })
 })

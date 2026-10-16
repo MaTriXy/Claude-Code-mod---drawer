@@ -52,8 +52,8 @@ func (r run) drawBlock(ctx context.Context, src string, width int) []string {
 // the rows that replace it, or nil to leave the fence exactly as it
 // arrived. A picture that will not draw still says why: the notice rides
 // above the source, so a typo and a narrow window stop looking alike.
-// Markup has no box drawing (pixel's markup.go), so behind the wall a
-// pikchr or an svg is that notice too.
+// SVG has no box drawing (pixel's svg.go), so behind the wall an svg is
+// that notice too.
 func (r run) drawFence(ctx context.Context, tag, src string, width int) []string {
 	if width <= 0 {
 		width = 100
@@ -63,7 +63,7 @@ func (r run) drawFence(ctx context.Context, tag, src string, width int) []string
 		return nil
 	case formGlyphs:
 		if tag != "dot" {
-			if rows := noticeOver(noGlyphs(tag), src, width); rows != nil {
+			if rows := noticeOver(noGlyphs, src, width); rows != nil {
 				return fenced(rows)
 			}
 			return nil
@@ -96,11 +96,9 @@ func noticeOver(reason, src string, width int) []string {
 	return append(rows, strings.Split(strings.TrimSuffix(src, "\n"), "\n")...)
 }
 
-// noGlyphs is why a fence that ends in markup is its source behind the
-// wall: there is no picture here, and markup has no box drawing.
-func noGlyphs(tag string) string {
-	return "no picture reaches this screen, and " + tag + " has no box drawing"
-}
+// noGlyphs is why an svg is its source behind the wall: there is no
+// picture here, and SVG has no box drawing.
+const noGlyphs = "no picture reaches this screen, and svg has no box drawing"
 
 // The fence a drawing is handed back in: opened as text, closed bare.
 const (

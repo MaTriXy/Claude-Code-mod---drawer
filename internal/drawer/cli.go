@@ -22,7 +22,7 @@ func (r run) runPNG(ctx context.Context, dotPath, pngPath string, width int, geo
 	return r.runFilePNG(ctx, "dot", dotPath, pngPath, width, geom)
 }
 
-// runFilePNG draws a DOT, pikchr or SVG file, as tag says, the way the
+// runFilePNG draws a DOT or SVG file, as tag says, the way the
 // hook would for a terminal `width` cells wide with cells of `geom`
 // pixels, and writes the picture to a file: a theme, or a picture, looked
 // at without a session. Nonzero when there is no picture, with the reason

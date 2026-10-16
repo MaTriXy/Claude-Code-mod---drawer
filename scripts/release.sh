@@ -115,7 +115,7 @@ entry=$(cat <<JSON
         "sha256": "$(sha256 dist/drawer-plugin.zip)"
       },
       "version": "$v",
-      "description": "A \`\`\`dot fence in a reply is drawn in place."
+      "description": "A \`\`\`dot or \`\`\`svg fence in a reply is drawn in place."
     }
 JSON
 )

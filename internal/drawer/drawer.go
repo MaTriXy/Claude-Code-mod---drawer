@@ -56,7 +56,7 @@ func Main(args []string) int {
 	// settings.json's `env` or the shell.
 	hook := fs.Bool("hook", false, "act as a CC MessageDisplay hook: payload on stdin, replacement on stdout")
 	elementDoor := fs.Bool("element", false, "act as the hooks module's drawer: one fence's source on stdin, its drawing on stdout as one JSON element (with -cols, -indent and -tag)")
-	tag := fs.String("tag", "dot", "with -element: the fence's language, dot, pikchr or svg")
+	tag := fs.String("tag", "dot", "with -element: the fence's language, dot or svg")
 	rail := fs.Bool("rail", false, "print the paint of a list's rail — the theme's user-message background — and exit")
 	listDoor := fs.Bool("list", false, "act as the hooks module's list drawer: one list block on stdin, its rows on stdout as one JSON element (with -cols and -indent)")
 	cols := fs.Int("cols", 0, "with -element: the screen's width in cells, as ui.render reports it (0 reads the window)")
@@ -64,11 +64,10 @@ func Main(args []string) int {
 	contextLine := fs.Bool("context", false, "print what a model should know about this hook, as a SessionStart hook hands it, and exit")
 	hooktee := fs.String("hooktee", os.Getenv("DRAWER_TEE"), "as -hook: append every payload here, one JSON object per line, a fixture for -deltas (DRAWER_TEE)")
 	dotPath := fs.String("dot", "", "with -png: the DOT file to draw")
-	pikchrPath := fs.String("pikchr", "", "with -png: the pikchr file to draw")
 	svgPath := fs.String("svg", "", "with -png: the SVG file to draw")
 	deltaDump := fs.String("deltas", "", "replay a recorded MessageDisplay delta stream through the hook; nonzero if it damaged the message")
 	width := fs.Int("width", 100, "the window's width in cells, for -png and -deltas")
-	pngOut := fs.String("png", "", "with -dot, -pikchr or -svg: write the picture here, as the hook would draw it")
+	pngOut := fs.String("png", "", "with -dot or -svg: write the picture here, as the hook would draw it")
 	cell := fs.String("cell", "10x24", "with -png: a terminal cell in pixels, WxH")
 	themePath := fs.String("theme", os.Getenv("DRAWER_THEME"), "a theme file: DOT graph/node/edge defaults for a picture (DRAWER_THEME; default: Claude Code's own theme)")
 	showTheme := fs.Bool("show-theme", false, "print the theme in force as DOT and exit: Claude Code's, or the file given with -theme")
@@ -150,12 +149,10 @@ func Main(args []string) int {
 		return r.runDoctor(ctx, os.Stdout, term.Size)
 	case *contextLine:
 		fmt.Print(r.sessionContext())
-	case (*dotPath != "" || *pikchrPath != "" || *svgPath != "") && *pngOut != "":
+	case (*dotPath != "" || *svgPath != "") && *pngOut != "":
 		cw, ch := parseSize(*cell, 10, 24)
 		tag, path := "dot", *dotPath
-		if *pikchrPath != "" {
-			tag, path = "pikchr", *pikchrPath
-		} else if *svgPath != "" {
+		if *svgPath != "" {
 			tag, path = "svg", *svgPath
 		}
 		return r.runFilePNG(ctx, tag, path, *pngOut, *width, term.Geom{CellW: cw, CellH: ch})
@@ -165,7 +162,7 @@ func Main(args []string) int {
 		return r.runHook(ctx)
 	case *elementDoor:
 		switch *tag {
-		case "dot", "pikchr", "svg":
+		case "dot", "svg":
 		default:
 			*tag = "dot"
 		}

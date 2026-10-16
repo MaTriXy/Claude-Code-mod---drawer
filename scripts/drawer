@@ -10,7 +10,7 @@
 #                     stdin, its drawing out as JSON, for a screen N
 #                     columns wide and a fence indented I columns (0 when
 #                     not given), in the language TAG names: dot when not
-#                     given, pikchr or svg. Exits 1 when no binary is found.
+#                     given, or svg. Exits 1 when no binary is found.
 #   drawer list N [I] the hooks module's list drawer: one list block on
 #                     stdin, its rows out as JSON, wrapped for a screen N
 #                     columns wide standing I columns in. Found the same
@@ -79,12 +79,12 @@
 # through its parent, and its parent has to be claude.
 
 # release: rewritten by scripts/release.sh; the pins for this version's binaries.
-release=0.5.0
+release=0.6.0
 release_url=https://github.com/sureffi/drawer/releases/download
-sha_darwin_amd64=5bbf8842e8ba835237b3dcb3c217e6518a7c444dd30b861bebdc4526a86317c5
-sha_darwin_arm64=095035af086d13dc5db3d7a492e17e657d206862718d8d2acadb703a8cd65142
-sha_linux_amd64=b91a1a7e56de7af41786041e1aefd1ed22511aafd8b82c2b7a14f5ebb43e6236
-sha_linux_arm64=65ad9f13d2551ef6896cc4f2334843ec5220bc1df63d487a6b9c8531dcd11912
+sha_darwin_amd64=9ae14928a9dca4e4780f8dcba58f54745a758265fc3b50e93f1e45a1423d3232
+sha_darwin_arm64=df8f305824dd11f956b7a0a89cfcd551233c11abc3f2f10349639d1d04f43912
+sha_linux_amd64=35b1116d33f11e1dc13651d82356718d36a6b7a45a99bc45ee1087dd200d698e
+sha_linux_arm64=2f9f77f5d4f94ce4fb3ac03484c4005c46a25fd0377daa57c5b4959596e21d5e
 # release end
 
 mode=$1

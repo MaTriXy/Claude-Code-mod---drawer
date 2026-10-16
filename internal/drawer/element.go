@@ -13,8 +13,8 @@
 // and Text is glyphs in colour.
 //
 // So this door hands back one fence's drawing, as data, one JSON object on
-// stdout. The fence is a graph's unless -tag names pikchr or svg, the
-// language the module read off its label:
+// stdout. The fence is a graph's unless -tag names svg, the language the
+// module read off its label:
 //
 //	{"kind":"image","png":"…","columns":40,"rows":9,"alt":"…"}
 //	{"kind":"text","lines":[[{"t":"╭──","c":"#d77757","d":true}, …], …]}
@@ -24,9 +24,8 @@
 // of two things and nothing else: the box drawing behind the wall
 // (wall.go), or, with "notice":true, a notice over the source, which a
 // fence the reply never closed does not get: that one is a reply cut off,
-// not a graph somebody got wrong. Behind the wall a pikchr or an svg is
-// that notice, markup having no box drawing. none is a fence that stays as it
-// arrived. The picture travels as bytes, not as a file name: Claude Code
+// not a graph somebody got wrong. Behind the wall an svg is that notice,
+// SVG having no box drawing. none is a fence that stays as it arrived. The picture travels as bytes, not as a file name: Claude Code
 // draws a named file only where the terminal reads files on this machine,
 // which a terminal across ssh does not, and bytes everywhere it draws a
 // picture at all.
@@ -115,7 +114,7 @@ const sourceMax = 1 << 20
 // element on stdout. cols is the screen's width in cells, as ui.render
 // reports it; zero or less reads the window, as the display hook does.
 // indent is the columns the fence stands in; less than zero is none. tag
-// is the fence's language: dot, pikchr or svg.
+// is the fence's language: dot or svg.
 func (r run) runElement(ctx context.Context, tag string, cols, indent int) int {
 	b, err := io.ReadAll(io.LimitReader(os.Stdin, sourceMax))
 	if err != nil || !utf8.Valid(b) {
@@ -172,12 +171,12 @@ func (r run) element(ctx context.Context, src string, width int) element {
 
 // elementOf draws one fence for a render hook, width columns wide, in the
 // language its tag names: the picture where Claude Code will draw one,
-// the glyphs where it will not — for markup, which has none, the notice
+// the glyphs where it will not — for an svg, which has none, the notice
 // that says so — and a notice over the source where the picture fails.
 func (r run) elementOf(ctx context.Context, tag, src string, width int) element {
 	if r.elementForm() == formGlyphs {
 		if tag != "dot" {
-			return textOf(noticeOver(noGlyphs(tag), src, width), true)
+			return textOf(noticeOver(noGlyphs, src, width), true)
 		}
 		return textOf(glyphRows(ctx, src, width))
 	}

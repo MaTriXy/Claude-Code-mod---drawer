@@ -1,10 +1,10 @@
-// host.go — one wazero runtime for the blobs drawer carries.
+// host.go — one wazero runtime for the blob drawer carries.
 //
 // graphviz runs on wazero already, inside goccy/go-graphviz, which builds
-// its own runtime when the binary starts. pikchr and resvg are blobs of
-// this repo's own (scripts/blobs.sh) and run on this one, which is built
-// the first time a fence asks for either: a ```dot fence never compiles
-// them, so the doors that draw graphs start as they did.
+// its own runtime when the binary starts. resvg is a blob of this repo's
+// own (scripts/blobs.sh) and runs on this one, which is built the first
+// time a fence asks for it: a ```dot fence never compiles it, so the
+// doors that draw graphs start as they did.
 //
 // Compiling is most of what a picture costs. Measured on archbox, a
 // Ryzen 7 5800X: a process that draws one svg fence took 668 ms when it

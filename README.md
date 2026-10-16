@@ -3,7 +3,7 @@
 [![check](https://github.com/sureffi/drawer/actions/workflows/check.yml/badge.svg)](https://github.com/sureffi/drawer/actions/workflows/check.yml)
 
 A ```dot fence in Claude Code becomes a drawing, in place, as the reply
-streams. So does a ```pikchr fence, and an ```svg one.
+streams. So does an ```svg one.
 
 ![a live session](demo/session.gif)
 
@@ -14,7 +14,7 @@ streams. So does a ```pikchr fence, and an ```svg one.
 
 Then ask for a graph. The model writes DOT; you see the picture.
 
-Linux and macOS. Nothing else to install: graphviz, pikchr, resvg, the
+Linux and macOS. Nothing else to install: graphviz, resvg, the
 type and the painting are all in the binary.
 
 drawer is for kitty and ghostty, the terminals that draw the placeholder
@@ -44,9 +44,9 @@ every terminal draws with its own hand. On Claude Code 2.1.293 that is:
 - the module's screens in a background job that Claude Code is not forced
   to draw an `Image` in, and its live turn with nobody watching (settings).
 
-A ```pikchr or ```svg fence is a picture or a notice: markup has no box
-drawing, so wherever the list above draws box drawing, it is its source
-under a notice saying so.
+A ```svg fence is a picture or a notice: SVG has no box drawing, so
+wherever the list above draws box drawing, it is its source under a
+notice saying so.
 
 Everywhere else a graph that is not a picture is a notice saying why,
 over its source: a DOT syntax error, a layout past the deadline, a tmux
@@ -141,18 +141,15 @@ mermaid.
 Layout is graphviz, compiled to WebAssembly and embedded
 (`goccy/go-graphviz`). A layout takes about a millisecond.
 
-A ```pikchr fence is pikchr's: its C, compiled to WebAssembly, answers SVG,
-and its black is put in the theme — type in the node text colour, every
-other line in the node stroke. A ```svg fence is that SVG itself, painted
-as written. One painter serves both: resvg, compiled to WebAssembly, the
-type in Go Mono, or the theme's font file where it names one. 16 pixels of
-an SVG's text are one glyph a cell, so a picture is its width over 9.6
-pixels in columns. Both blobs run on the wazero graphviz runs on, in this
-process, loaded only when such a fence is drawn. Their machine code is
-kept in `~/.cache/drawer/wasm` (`~/Library/Caches` on macOS): measured on
-a Ryzen 7 5800X, a process that draws an svg fence takes 0.7 s the first
-time a version compiles it and 66 ms after, a pikchr 0.8 s and 84 ms, and
-a dot fence's 29 ms is what it was.
+A ```svg fence is painted as written by resvg, compiled to WebAssembly,
+the type in Go Mono, or the theme's font file where it names one. 16
+pixels of an SVG's text are one glyph a cell, so a picture is its width
+over 9.6 pixels in columns. The blob runs on the wazero graphviz runs on,
+in this process, loaded only when an svg fence is drawn. Its machine code
+is kept in `~/.cache/drawer/wasm` (`~/Library/Caches` on macOS): measured
+on a Ryzen 7 5800X, a process that draws an svg fence takes 0.7 s the
+first time a version compiles it and 66 ms after, and a dot fence's 29 ms
+is what it was.
 
 Pictures are painted in the binary from graphviz's own drawing operations,
 with the bundled Go Mono at the size that puts one glyph in one cell. The
@@ -185,11 +182,10 @@ ghostty fit a picture to its cells either way, so only the type size can
 be off. In box drawing a graph taller than 120 rows is not drawn; the
 source shows under a notice saying why. A fence labelled `dot` or
 `graphviz` is drawn, and so is an unlabelled fence that opens with
-`digraph {` or `graph {`; so is a fence labelled `pikchr` or `svg`. Other
-fences pass through untouched. A graph is drawn as soon as graphviz reads
-it whole and an svg as soon as its root element closes, before the
-closing ``` arrives; a pikchr has no such moment, and is drawn at its
-closer.
+`digraph {` or `graph {`; so is a fence labelled `svg`. Other fences
+pass through untouched. A graph is drawn as soon as graphviz reads it
+whole and an svg as soon as its root element closes, before the closing
+``` arrives.
 
 ## known wrong
 
@@ -230,8 +226,6 @@ closer.
 - Installed mid-session and reloaded with `/reload-plugins`, `SessionStart`
   does not fire, so the model is not told about the hook until a new session.
   A ```dot fence it writes anyway is drawn.
-- A ```pikchr that names black as a colour is drawn in the theme, as one that
-  names no colour is: pikchr writes both the same.
 - A ```svg fence is painted in the colours it names, and the theme does not
   reach it: black on a dark terminal is black on black. Its text is Go Mono
   whatever family it names.
@@ -265,7 +259,7 @@ Sureffi/cyberware.sh, which names the release zip.
 `scripts/check.sh` is every check in one command: build, vet, a vet
 cross-compiled for macOS, the import graph held to a table and box drawing
 to the one file that draws it, the tests under `-race`, the theme files
-painted, the plugin manifests and wrapper, the module's door, two pictures
+painted, the plugin manifests and wrapper, the module's door, three pictures
 to PNG, and recorded hook streams replayed. Where `claude` is on the PATH
 it also validates the hooks and runs the module's laws in `tests/` with
 `claude plugin test`. CI runs it on Linux and macOS on every push.
@@ -273,10 +267,9 @@ it also validates the hooks and runs the module's laws in `tests/` with
 Offline, without a session:
 
     ./bin/drawer -dot FILE -png OUT [-cell 10x24] [-width 100]   # the picture, to a file
-    ./bin/drawer -pikchr FILE -png OUT                           # the same, for a pikchr
-    ./bin/drawer -svg FILE -png OUT                              # and for an SVG
+    ./bin/drawer -svg FILE -png OUT                              # the same, for an SVG
     ./bin/drawer -deltas FILE [-width 100]                       # replay a recorded turn; nonzero if damaged
-    ./bin/drawer -element -cols 80 [-tag pikchr|svg] < FILE      # the module's drawing, as JSON
+    ./bin/drawer -element -cols 80 [-tag svg] < FILE             # the module's drawing, as JSON
     ./bin/drawer -context                                        # the line the model is handed
     ./bin/drawer -doctor                                         # what this terminal gets and why
 
@@ -304,21 +297,19 @@ release, then prints the shelf entry: drawer's plugin entry for
 Sureffi/cyberware.sh's marketplace, the zip's url and sha256 in it. The
 release reaches an install when the shelf lands that entry.
 
-`scripts/blobs.sh` builds the two blobs again from source: pikchr at the
-check-in it pins, and `blobs/resvg` at the versions its `Cargo.lock`
-pins. Each blob's package has a `SOURCE` line, the blob's sha256 and the
-commit it came from, and `scripts/check.sh` holds the blob to it. The
-toolchain is clang with wasi-libc, and cargo with the wasm32 target; the
-script's head says what each takes.
+`scripts/blobs.sh` builds the resvg blob again from source, `blobs/resvg`
+at the versions its `Cargo.lock` pins. `internal/svg/SOURCE` is one line,
+the blob's sha256 and the commit it came from, and `scripts/check.sh`
+holds the blob to it. The toolchain is cargo with the wasm32 target; the
+script's head says what it takes.
 
-The tree, one binary and twelve packages, every import pointing down:
+The tree, one binary and eleven packages, every import pointing down:
 
     cmd/drawer/          the binary
     internal/drawer      the flags, the hook wire, what a fence becomes where, the wall, the ledger
-    internal/pixel       the picture: the themed drawing, the painter, the cut, the send, the placeholders; markup's cut
-    internal/pikchr      the PIC language to SVG: pikchr's C in wasm
-    internal/svg         the painter for markup: resvg in wasm
-    internal/wasm        the host both run on: wazero, its machine code kept on disk
+    internal/pixel       the picture: the themed drawing, the painter, the cut, the send, the placeholders; an SVG's cut
+    internal/svg         the painter for an SVG: resvg in wasm
+    internal/wasm        the host it runs on: wazero, its machine code kept on disk
     internal/theme       Claude Code's theme, and a theme file
     internal/cells       box drawing, behind the wall: edges routed on the grid, clusters framed
     internal/notice      why there is no picture, drawn over the source
@@ -328,18 +319,17 @@ The tree, one binary and twelve packages, every import pointing down:
     internal/term        the parent's terminal: how big it is, where its output goes
     hooks/               the hook table, and the module that draws where no hook is asked
     blobs/resvg/         the shim resvg is built into a blob from
-    scripts/             the hooks, the checks, the release, the blobs
+    scripts/             the hooks, the checks, the release, the blob
     themes/              two theme files to start from
     demo/                the session the README shows, and how it was made
-    testdata/            two graphs, a pikchr, an SVG, and the recorded hook streams
+    testdata/            two graphs, an SVG, and the recorded hook streams
     tests/               the module's laws
 
 Windows does not build; the hook wire is Unix.
 
 ## license
 
-MIT. The embedded graphviz is under the Eclipse Public License 1.0, pikchr
-under the Zero-Clause BSD licence, resvg and the crates in its blob under
-MIT, Apache-2.0, BSD and zlib licences, and the embedded Go Mono under the
-Go project's licence; a built binary redistributes them all. NOTICE has
-the details.
+MIT. The embedded graphviz is under the Eclipse Public License 1.0, resvg
+and the crates in its blob under MIT, Apache-2.0, BSD and zlib licences,
+and the embedded Go Mono under the Go project's licence; a built binary
+redistributes them all. NOTICE has the details.

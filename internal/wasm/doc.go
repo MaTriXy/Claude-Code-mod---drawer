@@ -1,2 +1,2 @@
-// Package wasm is the host the blobs this binary carries run on: wazero, in this process, and the machine code it compiles them to.
+// Package wasm is the host the blob this binary carries runs on: wazero, in this process, and the machine code it compiles it to.
 package wasm

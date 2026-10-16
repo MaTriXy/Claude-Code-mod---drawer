@@ -40,14 +40,13 @@ layers_table() {
   grid       (nothing internal)
   term       (nothing internal)
   wasm       (nothing internal)
-  pikchr     wasm
   svg        wasm
   layout     grid
   theme      layout
   fence      grid layout
   notice     grid layout
   cells      grid layout
-  pixel      grid term layout theme pikchr svg
+  pixel      grid term layout theme svg
   drawer     grid term layout theme fence notice cells pixel
   cmd/drawer drawer
 TABLE
@@ -96,14 +95,14 @@ wall() {
   }
 }
 
-# The blobs are what their SOURCE lines say: each line names a blob in its
+# The blob is what its SOURCE line says: the line names a blob in its
 # package and the sha256 scripts/blobs.sh wrote for it.
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
-blobs_sourced() {
-  for s in internal/pikchr/SOURCE internal/svg/SOURCE; do
+blob_sourced() {
+  for s in internal/svg/SOURCE; do
     d=$(dirname "$s")
     while read -r name sum rest; do
       [ "sha256:$(sha256 "$d/$name")" = "$sum" ] || { echo "$d/$name is not the blob $s names"; return 1; }
@@ -120,7 +119,7 @@ stage "vet" go vet ./... || true
 # files compile on every push or they compile on nobody's machine.
 stage "vet: darwin" env GOOS=darwin GOARCH=arm64 go vet ./... || true
 stage "layers" layers || true
-stage "blobs: as sourced" blobs_sourced || true
+stage "blob: as sourced" blob_sourced || true
 gofmt_clean() { f=$(gofmt -l .); [ -z "$f" ] || { printf '%s\n' "$f"; return 1; }; }
 stage "gofmt" gofmt_clean || true
 stage "laws (go test -race)" go test -race ./... || true
@@ -204,10 +203,11 @@ element_draws() {
 stage "plugin: element" element_draws || true
 # The same door for a fence in another language, which the module names
 # last.
-element_draws_pikchr() {
-  printf 'box "a"; arrow; box "b"' | env -u CLAUDE_PLUGIN_ROOT -u CLAUDE_PLUGIN_DATA ./scripts/drawer element 80 0 pikchr | drew
+element_draws_svg() {
+  printf '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><rect width="200" height="40" fill="#264"/></svg>' |
+    env -u CLAUDE_PLUGIN_ROOT -u CLAUDE_PLUGIN_DATA ./scripts/drawer element 80 0 svg | drew
 }
-stage "plugin: element, pikchr" element_draws_pikchr || true
+stage "plugin: element, svg" element_draws_svg || true
 # The same door in a plugin installed from git: the wrapper in Claude
 # Code's cache with no binary beside it, and the one its session hook
 # downloaded, named for its version, in the data directory the cache path
@@ -230,9 +230,7 @@ stage "plugin: element, git install" element_from_data || true
 # draw one — and the second draws again in the pens the graph asked for.
 stage "png: testdata/chain.dot" ./bin/drawer -dot testdata/chain.dot -png bin/chain.png -width 100 || true
 stage "png: testdata/colour.dot" ./bin/drawer -dot testdata/colour.dot -png bin/colour.png -width 100 || true
-# The two fences that end in markup, through the one painter: pikchr's
-# answer in the theme, and an SVG as written.
-stage "png: testdata/flow.pik" ./bin/drawer -pikchr testdata/flow.pik -png bin/flow.png -width 100 || true
+# An svg fence, through resvg: the SVG as written.
 stage "png: testdata/badge.svg" ./bin/drawer -svg testdata/badge.svg -png bin/badge.png -width 100 || true
 
 # The hook wire: recorded delta streams, replayed through the picture the

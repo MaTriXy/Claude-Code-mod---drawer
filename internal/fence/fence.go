@@ -13,8 +13,8 @@
 // `dot` or `graphviz` is a graph's, whatever is in it — the label is the
 // model's word, and a graph that will not draw gets told why. An
 // unlabelled fence is a graph's when its first line opens one, `digraph {`
-// or `graph {`, and prose otherwise. A fence labelled `pikchr` or `svg` is
-// a picture in that language, by its label alone (Opener.Tag). A fence
+// or `graph {`, and prose otherwise. A fence labelled `svg` is an SVG
+// picture, by its label alone (Opener.Tag). A fence
 // labelled anything else is streamed through as it arrives, and so is
 // everything inside it, its closer the only thing watched for.
 //
@@ -77,19 +77,18 @@ func (f Opener) Closes(line string) bool {
 // first line will have to say whether it is a graph's.
 func (f Opener) labelled() bool {
 	switch f.Info {
-	case "dot", "graphviz", "pikchr", "svg":
+	case "dot", "graphviz", "svg":
 		return true
 	}
 	return false
 }
 func (f Opener) unlabelled() bool { return f.Info == "" }
 
-// Tag is the language a fence of ours is drawn from: pikchr or svg by its
-// label, and dot for a graph's, labelled dot or graphviz or unlabelled.
+// Tag is the language a fence of ours is drawn from: svg by its label,
+// and dot for a graph's, labelled dot or graphviz or unlabelled.
 func (f Opener) Tag() string {
-	switch f.Info {
-	case "pikchr", "svg":
-		return f.Info
+	if f.Info == "svg" {
+		return "svg"
 	}
 	return "dot"
 }
@@ -376,9 +375,7 @@ func holdLines(ctx context.Context, st *State, final bool, emit func(string, int
 // reads it, which it can only on the line that carries the closing brace,
 // so a line with no brace on it is not asked about. An svg is finished
 // when its root element has closed with nothing but space after it, which
-// it can only on a line with a >. pikchr has no such answer — every
-// prefix of a picture is a picture — and a ```pikchr fence is drawn at its
-// closer.
+// it can only on a line with a >.
 func finished(ctx context.Context, f Opener, held, last string) (string, bool) {
 	switch f.Tag() {
 	case "dot":

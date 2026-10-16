@@ -1,4 +1,4 @@
-// render.tsx — the hooks module: a ```dot, ```pikchr or ```svg fence
+// render.tsx — the hooks module: a ```dot or ```svg fence
 // drawn on every screen Claude Code draws a reply on, and a list drawn with rails — a dim
 // vertical at each level's marker column, so a wrapped item's lines say
 // which marker they hang from.
@@ -39,8 +39,8 @@ import type { Elements, EngineInterface, Register, RenderChildren } from 'claude
 // line, closed by a run of the same character at least as long with
 // nothing else on the line. A fence labelled dot or graphviz is a graph's;
 // an unlabelled one is when its first line opens a graph; one labelled
-// pikchr or svg is a picture in that language; any other is somebody
-// else's, and a ```dot quoted inside it is text.
+// svg is an SVG picture; any other is somebody else's, and a ```dot
+// quoted inside it is text.
 //
 // They are Go's character for character. A space is unicode.IsSpace's,
 // which strings.TrimSpace and strings.Fields cut at, and not JavaScript's
@@ -89,11 +89,11 @@ function columnsOf(indent: string) {
 
 // A stretch of a block: prose, or a picture's fence with its source cut
 // out and the language it is in (drawer's Opener.Tag).
-type Tag = 'dot' | 'pikchr' | 'svg'
+type Tag = 'dot' | 'svg'
 type Part = { raw: string; src?: string; tag?: Tag; indent?: number; closed?: boolean }
 
 function tagOf(info: string): Tag {
-  return info === 'pikchr' || info === 'svg' ? info : 'dot'
+  return info === 'svg' ? 'svg' : 'dot'
 }
 
 // split cuts a block into stretches of prose and graphs, by line. Every
@@ -118,7 +118,7 @@ function split(text: string): Part[] {
       .join('\n')
     const first = body.split('\n').find((l) => trimSpace(l) !== '') ?? ''
     const ours =
-      f.info === 'dot' || f.info === 'graphviz' || f.info === 'pikchr' || f.info === 'svg' || (f.info === '' && graphStart(trimSpace(first)))
+      f.info === 'dot' || f.info === 'graphviz' || f.info === 'svg' || (f.info === '' && graphStart(trimSpace(first)))
     const end = closed ? j + 1 : lines.length
     if (ours) {
       if (i > prose) parts.push({ raw: lines.slice(prose, i).join('\n') })

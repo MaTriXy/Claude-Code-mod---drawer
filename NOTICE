@@ -12,13 +12,6 @@ licence, whose text is carried with them at
 golang.org/x/image/font/gofont/ttfs/README; redistributing a built binary
 redistributes them.
 
-A built binary embeds pikchr, compiled to WebAssembly from its C
-(internal/pikchr; SOURCE names the check-in). pikchr is by D. Richard Hipp
-under the Zero-Clause BSD licence (https://pikchr.org). The blob links
-wasi-libc, which is under the Apache License 2.0 with LLVM Exceptions, the
-Apache License 2.0 and the MIT License
-(https://github.com/WebAssembly/wasi-libc).
-
 A built binary embeds resvg, compiled to WebAssembly with the crates it is
 built from (internal/svg; blobs/resvg/Cargo.lock lists every one, SOURCE
 names the release). resvg and usvg are under the MIT License or the Apache
@@ -29,5 +22,5 @@ are under the MIT License or the Apache License 2.0 at the redistributor's
 choice (https://github.com/linebender/resvg). Redistributing a built
 binary redistributes them.
 
-Both run on wazero (https://github.com/tetratelabs/wazero), under the
+resvg runs on wazero (https://github.com/tetratelabs/wazero), under the
 Apache License 2.0, as graphviz does.

@@ -1,9 +1,9 @@
 {
   "name": "drawer",
-  "version": "0.5.0",
-  "description": "A ```dot, ```pikchr or ```svg fence in a reply is drawn in place, as the reply streams. Graphviz, pikchr and resvg compiled in; nothing else running.",
+  "version": "0.6.0",
+  "description": "A ```dot or ```svg fence in a reply is drawn in place, as the reply streams. Graphviz and resvg compiled in; nothing else running.",
   "author": { "name": "Sureffi", "email": "sureffi@proton.me" },
   "repository": "https://github.com/sureffi/drawer",
   "license": "MIT",
-  "keywords": ["graphviz", "dot", "pikchr", "svg", "diagram", "hook", "MessageDisplay"]
+  "keywords": ["graphviz", "dot", "svg", "diagram", "hook", "MessageDisplay"]
 }

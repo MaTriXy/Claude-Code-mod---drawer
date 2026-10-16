@@ -173,8 +173,7 @@ func (r run) runHook(ctx context.Context) int {
 
 // sessionContext is what a model should know at the start of a session, for a
 // SessionStart hook to hand it: that a ```dot fence in a reply is drawn in
-// place — and where a picture reaches, a ```pikchr and an ```svg fence
-// too — and what this place draws it as, which is what a graph should be
+// place — and where a picture reaches, an ```svg fence too — and what this place draws it as, which is what a graph should be
 // written for. Without it a model that has never heard of the hook writes
 // mermaid, or boxes out of hyphens, and neither is a picture. Where the
 // hook leaves the fence to the module, the module's form is the one that
@@ -187,9 +186,9 @@ func (r run) sessionContext() string {
 	}
 	const write = "For any diagram, write graphviz DOT in a ```dot fence, not mermaid and not ASCII art."
 	const shape = " Up to about a dozen nodes it draws as written; past that it goes top-down and tall."
-	const more = " Where you would place things yourself, a ```pikchr fence (the PIC language) draws too, in the theme; " +
-		"an ```svg fence draws its markup as written, on the terminal's own ground, text in a monospace face."
-	const only = " ```pikchr and ```svg fences have no box drawing and show as source here."
+	const more = " Where you would place things yourself, an ```svg fence draws its markup as written, " +
+		"on the terminal's own ground, text in a monospace face."
+	const only = " An ```svg fence has no box drawing and shows as source here."
 	switch how {
 	case formPicture:
 		return "drawer: a ```dot fence in a reply is drawn in place, as graphviz's own picture, so everything dot draws, draws. " + write + shape + more + "\n"

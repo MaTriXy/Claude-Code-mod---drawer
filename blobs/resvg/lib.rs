@@ -78,8 +78,8 @@ pub extern "C" fn font(ptr: *const u8, len: usize) -> u32 {
 }
 
 /// parse reads one SVG and keeps its tree for `render`. Text that does
-/// not say how big it is, is 16 px: CSS's medium, which pikchr's
-/// font-size:initial means. 1 where it read, 0 where not.
+/// not say how big it is, is 16 px: CSS's medium. 1 where it read, 0
+/// where not.
 #[no_mangle]
 pub extern "C" fn parse(ptr: *const u8, len: usize) -> u32 {
     STATE.with(|s| {

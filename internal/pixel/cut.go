@@ -79,8 +79,8 @@ var AssumedCell = term.Geom{CellW: 9, CellH: 20}
 // the rows that layout gave, and a repaint has to lay it out the same way.
 // Geom is the cell it was cut for, AssumedCell where the terminal named
 // none, for the same reason: the type was set for that cell. Tag is the
-// fence's label where the picture is markup's (markup.go), and empty for
-// a graph's.
+// fence's label where the picture is an svg's (svg.go), and empty for a
+// graph's.
 type Picture struct {
 	Src     string         `json:"src"`
 	Cols    int            `json:"cols"`
@@ -91,7 +91,7 @@ type Picture struct {
 }
 
 // ID is the picture's image id: ImageID of its source and cut, and for
-// markup of its label too, so the same text in two fences is two names.
+// an svg of its label too, so the same text in two fences is two names.
 func (p Picture) ID() uint32 {
 	if p.Tag == "" {
 		return ImageID(p.Src, p.Cols, p.Rows)

@@ -5,12 +5,12 @@ import (
 	"testing"
 )
 
-// A fence labelled pikchr or svg is ours by its label, and emit is asked
+// A fence labelled svg is ours by its label, and emit is asked
 // about it with st.Fence naming its language. dot and graphviz are a
 // graph's, as before.
 func TestAFenceIsDrawnInTheLanguageItsLabelNames(t *testing.T) {
 	for _, c := range []struct{ open, tag string }{
-		{"```pikchr", "pikchr"}, {"```svg", "svg"}, {"~~~SVG", "svg"}, {"```dot", "dot"}, {"```graphviz", "dot"},
+		{"```svg", "svg"}, {"~~~SVG", "svg"}, {"```dot", "dot"}, {"```graphviz", "dot"},
 	} {
 		var st State
 		asked := ""
@@ -22,27 +22,6 @@ func TestAFenceIsDrawnInTheLanguageItsLabelNames(t *testing.T) {
 		if asked != c.tag || out != "drawn\n" {
 			t.Errorf("%s: drawn as %q, out %q", c.open, asked, out)
 		}
-	}
-}
-
-// pikchr cannot say a source is finished, so a ```pikchr fence is drawn at
-// its closer and nowhere before it; a reply that ends without one gives
-// the fence back as it came.
-func TestAPikchrIsDrawnAtItsCloser(t *testing.T) {
-	var st State
-	drew := 0
-	emit := func(string, int) []string { drew++; return []string{"drawn"} }
-	if out := Stream(t.Context(), "```pikchr\nbox \"a\"\narrow\n", false, &st, emit); out != "" || drew != 0 {
-		t.Fatalf("drawn before its closer: %q, %d", out, drew)
-	}
-	if out := Stream(t.Context(), "box \"b\"\n```\nafter\n", true, &st, emit); out != "drawn\nafter\n" || drew != 1 {
-		t.Errorf("at its closer: %q, %d", out, drew)
-	}
-
-	var cut State
-	in := "```pikchr\nbox \"a\"\narrow\n"
-	if out := Stream(t.Context(), in, true, &cut, emit); out != in {
-		t.Errorf("a pikchr cut off was not given back: %q", out)
 	}
 }
 
