@@ -16,7 +16,7 @@ import (
 // dark's subtle; which pen Main picks is the door law's below.
 func listed(t *testing.T, src string, width int) [][]span {
 	t.Helper()
-	return listLevel(strings.Split(src, "\n"), nil, width, "#505050")
+	return listLevel(strings.Split(src, "\n"), nil, width, inks{rail: "#505050", code: "suggestion"})
 }
 
 func rowText(row []span) string {
@@ -62,7 +62,7 @@ func TestListWrapHangsPastTheMarker(t *testing.T) {
 	if len(rows) < 2 {
 		t.Fatalf("got %d rows; want a wrap", len(rows))
 	}
-	if !strings.HasPrefix(rowText(rows[0]), rail+"- alpha") {
+	if !strings.HasPrefix(rowText(rows[0]), rail+bullet+" alpha") {
 		t.Fatalf("first row is %q", rowText(rows[0]))
 	}
 	if !strings.HasPrefix(rowText(rows[1]), rail+"  ") {
@@ -130,7 +130,7 @@ func TestListFenceInsideAnItemIsLiteral(t *testing.T) {
 				t.Fatalf("the fence's line is not dim: %+v", row)
 			}
 		}
-		if strings.HasPrefix(text, rail+"- ") {
+		if strings.HasPrefix(text, rail+bullet+" ") {
 			dashed++
 		}
 	}

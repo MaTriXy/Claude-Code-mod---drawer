@@ -1,17 +1,18 @@
 // list.go — the -list door: one list block on stdin, its rows on stdout,
-// laid out and styled by the same hand that draws the rail, so the rail
-// stands on every row by construction.
+// laid out and styled by one hand.
 //
 // The hooks module cuts a reply's prose at its lists and hands each block
 // here with the screen's width; back goes the -element door's text shape,
-// rows of spans. Each level of the list stands behind a hairline — U+258F,
-// an eighth of a cell, in the theme's subtle colour — and its items wrap
-// to the width with the text hanging past the marker, inline markdown
-// read into the spans' own styles: bold, italic, strikethrough, code in
-// the suggestion colour, a link as its text with its address on the span,
-// which the module draws as a Link, clickable where the terminal clicks.
-// Anything else is literal. A fence inside an item is its lines as they
-// stand, dim, cut at the width rather than wrapped.
+// rows of spans. Each level steps in two columns, and its items wrap to
+// the width with the text hanging past the marker. A bullet is drawn as
+// a bold square in the theme's marker ink, a number as itself, bold; a
+// row of air stands between top-level items the source ran together.
+// Inline markdown is read into the spans' own styles: bold, italic,
+// strikethrough, code in the theme's code ink, a link as its text with
+// its address on the span, which the module draws as a Link, clickable
+// where the terminal clicks. Anything else is literal. A fence inside an
+// item is its lines as they stand, dim, cut at the width rather than
+// wrapped.
 //
 // A link's address rides the span only where it is one Claude Code's
 // validator takes — https, or http on localhost — because a Link with any
@@ -35,10 +36,13 @@ import (
 	"github.com/sureffi/drawer/internal/grid"
 )
 
-// rail is the hairline: U+258F LEFT ONE EIGHTH BLOCK and the space that
-// keeps the text off it. Two columns a level, the same step Claude Code's
-// own lists indent by.
-const rail = "▏ "
+// rail is a level's step: two columns of air, the same step Claude Code's
+// own lists indent by. The hairline is gone; the marker carries the level.
+const rail = "  "
+
+// bullet is what a -, * or + marker is drawn as: a small square, bold,
+// in the marker ink. A numbered marker keeps its number, bold.
+const bullet = "▪"
 
 // listMarker is a list item's opening: indent, a bullet or a number, and
 // a space — the module's markerRe, character for character.
@@ -49,11 +53,17 @@ var listMarker = regexp.MustCompile(`^( *)([-*+]|\d{1,9}[.)])( |$)`)
 // through here literal.
 var listFence = regexp.MustCompile("^[ \t]*(`{3,}|~{3,})")
 
+// inks is the list's paint, resolved by Main from the theme in force:
+// the hairline, the marker, and an inline code span. An empty marker is
+// the terminal's own text.
+type inks struct {
+	rail, marker, code string
+}
+
 // runList is the whole of the -list door. cols and indent are the
 // -element door's: the screen's width as ui.render reports it, and the
-// columns the block stands in. pen is the hairline's paint, resolved by
-// Main from the theme in force.
-func runList(_ context.Context, cols, indent int, pen string) int {
+// columns the block stands in.
+func runList(_ context.Context, cols, indent int, pen inks) int {
 	b, err := io.ReadAll(io.LimitReader(os.Stdin, sourceMax))
 	if err != nil || !utf8.Valid(b) {
 		json.NewEncoder(os.Stdout).Encode(element{Kind: "none"})
@@ -76,7 +86,7 @@ func runList(_ context.Context, cols, indent int, pen string) int {
 // rail — the hairline in pen — each deeper level recursing with the
 // rails of its ancestors in front. ahead is those rails, drawn at the
 // start of every row.
-func listLevel(lines []string, ahead []span, width int, pen string) [][]span {
+func listLevel(lines []string, ahead []span, width int, pen inks) [][]span {
 	base := -1
 	for _, l := range lines {
 		if m := listMarker.FindStringSubmatch(l); m != nil {
@@ -87,7 +97,7 @@ func listLevel(lines []string, ahead []span, width int, pen string) [][]span {
 	if base < 0 {
 		return nil
 	}
-	prefix := append(append([]span{}, ahead...), span{Text: rail, Color: pen})
+	prefix := append(append([]span{}, ahead...), span{Text: rail, Color: pen.rail})
 	room := width - 2*len(prefix)
 	if room < 8 {
 		room = 8
@@ -148,6 +158,9 @@ func listLevel(lines []string, ahead []span, width int, pen string) [][]span {
 		marker, text := "", strings.TrimLeft(l, " ")
 		if m != nil {
 			marker, text = m[2]+" ", l[len(m[0]):]
+			if strings.ContainsAny(m[2], "-*+") {
+				marker = bullet + " "
+			}
 		}
 		para := []string{text}
 		j := i + 1
@@ -159,14 +172,18 @@ func listLevel(lines []string, ahead []span, width int, pen string) [][]span {
 			para = append(para, strings.TrimLeft(n, " "))
 			j++
 		}
+		air := blank == 0 && marker != "" && len(rows) > 0 && len(ahead) == 0
 		flushBlank()
+		if air { // a row of air between top-level items the source ran together
+			rows = append(rows, append([]span{}, prefix...))
+		}
 		first := append([]span{}, prefix...)
 		rest := append([]span{}, prefix...)
 		if marker != "" {
-			first = append(first, span{Text: marker})
+			first = append(first, span{Text: marker, Color: pen.marker, Bold: true})
 			rest = append(rest, span{Text: strings.Repeat(" ", grid.Cells(marker))})
 		}
-		rows = append(rows, wrapSpans(inline(strings.Join(para, " ")), room-grid.Cells(marker), first, rest)...)
+		rows = append(rows, wrapSpans(inline(strings.Join(para, " "), pen.code), room-grid.Cells(marker), first, rest)...)
 		i = j
 	}
 	return rows
@@ -228,7 +245,7 @@ func cutCells(s string, n int) string {
 // their underscore forms), `code` in the suggestion colour, ~~struck~~,
 // and [text](address). One level, first match; markup that does not close
 // is literal.
-func inline(text string) []span {
+func inline(text string, code string) []span {
 	var out []span
 	plain := func(s string) {
 		if s != "" {
@@ -262,7 +279,11 @@ func inline(text string) []span {
 			plain(m.open)
 			continue
 		}
-		out = append(out, m.style(text[:end]))
+		run := m.style(text[:end])
+		if run.Color == "suggestion" {
+			run.Color = code
+		}
+		out = append(out, run)
 		text = text[end+len(m.close):]
 	}
 	return out

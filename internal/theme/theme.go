@@ -195,6 +195,12 @@ func (t *Theme) Rail() string { return hexColour(t.Graph["fontcolor"]) }
 // background's seat, read back the same way.
 func (t *Theme) Fill() string { return hexColour(t.Node["fillcolor"]) }
 
+// Marker is a list marker's paint: the edge colour, the live accent, so
+// a bullet is lit the way an arrow is. Code is an inline code span's:
+// the edge fontcolor, the ink an edge label wears.
+func (t *Theme) Marker() string { return hexColour(t.Edge["color"]) }
+func (t *Theme) Code() string   { return hexColour(t.Edge["fontcolor"]) }
+
 // Face is what the theme asked the picture to be set in: the fontname of
 // whichever kind declares one, or "monospace", which names no file and so
 // leaves the picture in the Go Mono the binary carries.

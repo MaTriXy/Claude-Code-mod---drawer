@@ -122,17 +122,17 @@ Code draw the prose, and puts each graph where its fence was, as
 `drawer -element` draws it. A change of width asks again, and the graph is
 drawn again for the new width.
 
-The same module draws lists with rails: a hairline at each level's marker
-column, so a wrapped item's lines say which marker they hang from. The
-rows come from the binary's `-list` door, wrapped and styled by the same
-hand that draws the rail — bold, italic, strikethrough, code in the
-theme's suggestion colour, and a link as a real terminal hyperlink,
-clickable where the terminal clicks. The hairline is the theme's subtle
-colour; a marker inside a fence is code and gets no rail. Where the
-binary has no list door, each level falls back to a one-cell column
-painted in the theme's user-message background (`drawer -rail`), the
-items drawn by Claude Code's own markdown. Both read the theme as Claude
-Code resolves it — a custom theme's overrides move the rails with it.
+The same module draws lists: the rows come from the binary's `-list`
+door, wrapped to the width with the text hanging past the marker, a row
+of air between top-level items, and inline markdown read into the spans'
+own styles — bold, italic, strikethrough, code, and a link as a real
+terminal hyperlink, clickable where the terminal clicks. A bullet is a
+bold square in the theme's edge colour, a number stays a number, bold;
+code is the edge's fontcolor, the ink an edge label wears, or the theme's
+suggestion colour where the theme file says nothing. A marker inside a
+fence is code. Where the binary has no list door, each level falls back
+to a one-cell column painted in the theme's user-message background
+(`drawer -rail`), the items drawn by Claude Code's own markdown.
 
 `SessionStart` finds the binary or puts one in place, and hands the model
 one line: a ```dot fence draws in place. Without the line the model writes
