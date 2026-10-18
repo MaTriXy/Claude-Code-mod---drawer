@@ -130,8 +130,8 @@ func (r run) runHook(ctx context.Context) int {
 		fmt.Print("{}")
 		return 0
 	}
-	// No screen, or a background job forced to draw Images: the fence goes
-	// on exactly as it arrived, every delta of it — to the file or the pipe,
+	// No screen, or the module drawing the live turn: the fence goes on
+	// exactly as it arrived, every delta of it — to the file or the pipe,
 	// or to the module — and nothing is held or written down (hookForm says
 	// why).
 	if f := r.hookForm(); f == formSource || f == formModule {

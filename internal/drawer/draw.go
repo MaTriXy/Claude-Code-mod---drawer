@@ -18,19 +18,20 @@
 //
 // What a fence becomes is the place's (hookForm): a picture wherever one
 // reaches; box drawing where none does (wall.go); the fence as it arrived
-// where there is no screen; and in a background job forced to draw Images,
-// the fence left for the module. A picture that fails for a reason a
+// where there is no screen; and wherever the module draws the live turn —
+// the main thread outside tmux with its mark (term.Module), a background
+// job forced to draw Images — the fence left for the module. A picture that fails for a reason a
 // picture cannot fix — a DOT syntax error, the deadline, a tmux pane that
 // will not pass it — is a notice over the source, in the same fence, where
 // the notice fits: notice.Draw wants 24 columns. Box drawing does not stand
 // in for it.
 //
-// What no drawing can do: be right after a resize. CC keeps what a hook
-// returned and re-wraps it without asking again, so the drawing is correct
-// at the width it was drawn for, shreds narrower, and comes back when the
-// window does. A terminal wrapper that sees the window could re-derive the
-// drawing every frame and win that row; this takes the trade so that the
-// graphs work with nothing but `claude` and the plugin.
+// A drawing the hook made cannot be right after a resize: CC keeps what a
+// hook returned and re-wraps it without asking again. So where the module
+// draws — a picture reaches the screen and the module left its mark — the
+// hook steps aside on the main thread too, and the module's Image is laid
+// out again at each width. Behind tmux the hook still draws the live turn,
+// and that drawing shreds narrower and comes back when the window does.
 
 package drawer
 
@@ -123,6 +124,9 @@ func fenced(rows []string) []string {
 //
 //	stdout not the terminal                  source
 //	GNU screen, or mosh                      glyphs
+//	the main thread:
+//	  the module draws, no tmux              module
+//	  otherwise                              picture
 //	a background job:
 //	  images forced                          module
 //	  a viewer behind tmux, screen or mosh   glyphs
@@ -136,6 +140,13 @@ func fenced(rows []string) []string {
 // passthrough to wrap the escape in, and mosh passes none (term.Mosh).
 // tmux in front of claude is not on the table: its wire is asked about in
 // drawPixels, and a closed one is a notice there.
+//
+// On the main thread the module draws where it left its mark and Claude
+// Code draws its Image: no tmux, and screen and mosh are glyphs above. Its
+// Image is laid out again at every width, where the hook's drawing is
+// re-wrapped. Where no module left a mark — a build that loads none, a
+// session that is not interactive, a plugin installed mid-session — the
+// hook draws the live turn as before, and behind tmux it draws it too.
 //
 // A background job is a worker on a pty CC's bg-pty-host owns, and
 // `claude attach` copies its bytes to a window. Measured 2026-10-08, CC
@@ -169,6 +180,8 @@ func hookForm(at place) form {
 		return formSource
 	case at.screen, at.mosh:
 		return formGlyphs
+	case !at.bg && at.module && !at.tmux:
+		return formModule
 	case !at.bg:
 		return formPicture
 	case at.forced:

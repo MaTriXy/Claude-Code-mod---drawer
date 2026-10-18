@@ -116,10 +116,11 @@ reassembled through a state file keyed by message id.
 That hook is asked only about the live turn of the main conversation.
 `hooks/render.tsx` is a hooks module whose `ui.render` hook, where Claude
 Code loads it, is asked about every assistant message, on every screen
-Claude Code draws one. Where the hook has drawn, the module is handed the
-drawing, finds no fence, and passes it on. Anywhere else it cuts the message at its graph fences, lets Claude
-Code draw the prose, and puts each graph where its fence was, as
-`drawer -element` draws it. A change of width asks again, and the graph is
+Claude Code draws one. Where the hook has drawn — behind tmux, or where
+no module left its mark — the module is handed the drawing, finds no
+fence, and passes it on. Anywhere else, the live turn included, it cuts
+the message at its graph fences, lets Claude Code draw the prose, and
+puts each graph where its fence was, as `drawer -element` draws it. A change of width asks again, and the graph is
 drawn again for the new width.
 
 The same module draws lists: the rows come from the binary's `-list`
@@ -189,10 +190,11 @@ whole and an svg as soon as its root element closes, before the closing
 
 ## known wrong
 
-- A drawing the hook made is correct at the width it was drawn for. Claude
-  Code re-wraps hook output on resize without asking again, so it shreds
-  narrower and comes back when the window does. The module's drawings are
-  drawn again at the new width.
+- Behind tmux, a drawing the hook made in the live turn is correct at the
+  width it was drawn for: Claude Code re-wraps hook output on resize
+  without asking again, so it shreds narrower and comes back when the
+  window does. Elsewhere the module draws the live turn and lays it out
+  again at the new width.
 - Where a Claude Code build does not load hooks modules, a fork's or a
   subagent's view, `--resume` and a background job show every fence as
   source.

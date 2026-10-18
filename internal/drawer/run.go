@@ -55,6 +55,7 @@ type place struct {
 	mosh   bool      // mosh is: term.Mosh
 	bg     bool      // claude is a background job's worker: term.Background
 	forced bool      // CLAUDE_CODE_FORCE_TERMINAL_IMAGES is set: term.Forced
+	module bool      // the hooks module draws claude's live turn: term.Module
 	watch  term.View // a background job's viewers: term.Watching; read only where bg
 }
 
@@ -71,6 +72,7 @@ var readPlace = func() place {
 		mosh:   term.Mosh(),
 		bg:     term.Background(),
 		forced: term.Forced(),
+		module: term.Module(),
 	}
 	if at.bg {
 		at.watch = term.Watching()

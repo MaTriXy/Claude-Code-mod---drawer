@@ -10,14 +10,16 @@
 // them showed the fence as source. ui.render is asked about every
 // assistant text block on every one of those screens.
 //
-// Where the display hook has drawn — the main thread's own turn — this
-// hook is handed the drawing, not the fence (measured: the text it gets is
-// the hook's output), finds no fence in it, and hands the block on
-// untouched. In a background job forced to draw Images the display hook
-// draws nothing and hands every delta on as it arrived (drawer's
-// hookForm), and this hook draws the live turn too, as it streams, an
-// unclosed fence included. Either way one of the two draws a fence and
-// the other passes it.
+// Wherever this module draws the live turn, the display hook draws
+// nothing and hands every delta on as it arrived (drawer's hookForm): on
+// the main thread outside tmux, where this module left its mark at session
+// start, and in a background job forced to draw Images. This hook then
+// draws the live turn as it streams, and again at every width. Behind
+// tmux, or where no mark was left, the display hook draws the live turn,
+// and this hook is handed the drawing, not the fence (measured: the text
+// it gets is the hook's output), finds no fence in it, and hands the block
+// on untouched. Either way one of the two draws a fence and the other
+// passes it.
 //
 // A block with a graph in it is cut at its fences. The prose between them
 // is Claude Code's own drawing (next, with the text cut to that stretch);
@@ -491,16 +493,69 @@ function picture(ui: Elements['terminal'], el: Exclude<Drawing, { kind: 'none' }
   )
 }
 
+// The mark is DRAWER_MODULE in claude's environment, claude's pid, set at
+// session start: a hook started after has it in its own environment, and
+// reads it where its parent is that pid (drawer's term.Module). Measured
+// 2026-10-18, CC 2.1.302: a variable set here at session.start reached the
+// MessageDisplay hook, a child's $PPID is claude's, and `claude -p` on a
+// pty starts the session not interactive, with no surface, and asks no
+// ui.render. So the mark is left only where the session is interactive on
+// the terminal, and not in a background job, whose route is hookForm's
+// own. A plugin installed mid-session starts no session here and leaves
+// none; the display hook draws there.
+//
+// live is the mark left outside tmux, where the display hook steps aside
+// and this module draws the main thread's live turn; behind tmux the
+// display hook still draws it, and nothing here changes. A
+// fence the reply has not closed yet is then left to Claude Code until it
+// closes, where the display hook drew it when graphviz read it whole: no
+// process runs while a reply streams, and no partial source is drawn or
+// kept. In a forced job an unclosed fence draws as soon as it lays out.
+// A module reloaded mid-session hears no session start, and reads its
+// mark back off the environment at its first render.
+let live: boolean | undefined
+
+async function liveOf($: EngineInterface) {
+  if (live === undefined) {
+    try {
+      live = (await $.env.get('DRAWER_MODULE')) !== undefined && (await $.env.get('CLAUDE_CODE_SESSION_KIND')) !== 'bg' && !(await $.env.get('TMUX'))
+    } catch {
+      live = false
+    }
+  }
+  return live
+}
+
 export const register: Register = (on) => {
+  on('session.start', async ($, e, next) => {
+    const started = await next(e)
+    live = false
+    if (!e.isInteractive || e.surface !== 'terminal') return started
+    try {
+      if ((await $.env.get('CLAUDE_CODE_SESSION_KIND')) === 'bg') return started
+      const pid = (await $.process.run(['sh', '-c', 'echo $PPID'])).stdout.trim()
+      if (/^[0-9]+$/.test(pid)) {
+        await $.env.set('DRAWER_MODULE', pid)
+        live = !(await $.env.get('TMUX'))
+      }
+    } catch {
+      // no mark: the display hook draws the live turn
+    }
+    return started
+  })
+
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.surface !== 'terminal') return next(e)
     const text = e.props.text
     if (!text.includes('```') && !text.includes('~~~') && !anyMarker.test(text)) return next(e)
     const parts = split(text)
+    const held = await liveOf($)
 
     const cols = e.viewport?.columns ?? 0
     const theme = String((await $.settings.read()).theme ?? '')
-    const els = await Promise.all(parts.map((p) => (p.src === undefined ? null : drawOnce($, p.src, cols, p.indent ?? 0, theme, 'element', p.tag))))
+    const els = await Promise.all(
+      parts.map((p) => (p.src === undefined || (held && !p.closed) ? null : drawOnce($, p.src, cols, p.indent ?? 0, theme, 'element', p.tag))),
+    )
 
     // A graph that will not draw is prose again, and so is a notice on a
     // fence the reply never closed: that is a reply cut off, not a graph
