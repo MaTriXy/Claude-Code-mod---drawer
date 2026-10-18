@@ -151,11 +151,8 @@ func (r run) runDoctor(ctx context.Context, w io.Writer, probe func() (int, term
 //
 // Run from a shell, the place is the shell's, where a hook's is claude's:
 // the output line, the job and the forcing are read off the parent either
-// way. The module's mark is read as a hook reads it (markLine).
+// way.
 func (r run) doctor(ctx context.Context, w io.Writer, cols int, from term.WidthFrom) {
-	if term.ModuleMark() != "" {
-		r.at.module = true
-	}
 	name := r.term
 	if name == "" {
 		name = "unknown"
@@ -168,7 +165,6 @@ func (r run) doctor(ctx context.Context, w io.Writer, cols int, from term.WidthF
 	fmt.Fprintln(w, "mosh:", yesNo(r.at.mosh, "yes: it passes no picture", "no"))
 	fmt.Fprintln(w, "job:", yesNo(r.at.bg, "background (CLAUDE_CODE_SESSION_KIND=bg), watched from "+r.at.watch.String(), "foreground"))
 	fmt.Fprintln(w, "images forced:", forcedLine(r.at.forced, settingsEnv(settingsFiles(), forceKey)))
-	fmt.Fprintln(w, "mark:", markLine(term.ModuleMark()))
 	fmt.Fprintf(w, "columns: %d (from %s)\n", cols, from)
 	if r.geom.OK() {
 		fmt.Fprintf(w, "cell: %dx%d px\n", r.geom.CellW, r.geom.CellH)
@@ -219,8 +215,6 @@ func (r run) hookLine(ctx context.Context) string {
 		return "picture, but the tmux wire is closed: a graph is a notice over its source"
 	case f == formPicture:
 		return "picture"
-	case f == formModule && !r.at.bg:
-		return "module: a hooks module left its mark, so the fence goes to it as it arrived and it draws the live turn as Claude Code's Image"
 	case f == formModule:
 		return "module: a background job with images forced, so the fence goes to the module as it arrived"
 	case f == formSource:
@@ -231,18 +225,6 @@ func (r run) hookLine(ctx context.Context) string {
 		return "glyphs: drawer has no way for a picture through screen"
 	}
 	return "glyphs: " + unwatched(r.at.watch)
-}
-
-// markLine is the doctor's line for the module's mark (term.Module), as
-// this process holds it. Run from a shell the parent is the shell and not
-// the claude the mark names, so the doctor reads a mark as a hook does, as
-// naming its parent, and the hook line is the hook's own view.
-func markLine(mark string) string {
-	if mark == "" {
-		return "none: no hooks module draws this claude's live turn, and the hook draws it"
-	}
-	return "DRAWER_MODULE=" + term.Printable(mark) + ": the hooks module of claude " + term.Printable(mark) +
-		" draws its live turn outside tmux; the hook line is the hook's own view"
 }
 
 // moduleLine is the doctor's line for the hooks module's screens: what

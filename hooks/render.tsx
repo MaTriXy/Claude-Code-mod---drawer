@@ -10,16 +10,17 @@
 // them showed the fence as source. ui.render is asked about every
 // assistant text block on every one of those screens.
 //
-// Wherever this module draws the live turn, the display hook draws
-// nothing and hands every delta on as it arrived (drawer's hookForm): on
-// the main thread outside tmux, where this module left its mark at session
-// start, and in a background job forced to draw Images. This hook then
-// draws the live turn as it streams, and again at every width. Behind
-// tmux, or where no mark was left, the display hook draws the live turn,
-// and this hook is handed the drawing, not the fence (measured: the text
-// it gets is the hook's output), finds no fence in it, and hands the block
-// on untouched. Either way one of the two draws a fence and the other
-// passes it.
+// On the main thread the display hook draws the live turn as it streams,
+// a fence at its close (drawer's hookForm). ui.render is not asked about a
+// message while it streams, only once it is complete and again at each
+// width (measured 2026-10-18, CC 2.1.302), and the text it is handed then
+// is the display hook's drawing, not the fence. Outside tmux this module
+// keeps the turn's text off the stream (turn.step) and draws each of the
+// hook's blocks again from its fence's source, at every width (restore);
+// behind tmux, or with no source kept, the hook's drawing stands. In a
+// background job forced to draw Images the display hook draws nothing and
+// hands every delta on as it arrived, and this hook draws the fences it
+// finds. Either way one of the two draws a fence and the other passes it.
 //
 // A block with a graph in it is cut at its fences. The prose between them
 // is Claude Code's own drawing (next, with the text cut to that stretch);
@@ -307,21 +308,26 @@ function cutLists(text: string): Piece[] {
 // theme name and kept; an edited custom theme is read again next session,
 // as a picture's colours are. A binary without the door, or none, falls
 // to the stock table in railHex.
+// A run that died — a signal or no binary, both exit 1 — or was abandoned
+// past runMs answers the stock table for this render only, and the next
+// render asks again.
 const railAsked = new Map<string, Promise<string>>()
 
 function railOnce($: EngineInterface, theme: string) {
   let p = railAsked.get(theme)
   if (p === undefined) {
-    p = (async () => {
+    const asked: Promise<string> = (async () => {
       try {
         const { exitCode, stdout } = await $.process.run([`${$.plugin.root}/scripts/drawer`, 'rail'], { timeoutMs: runMs })
         const hex = stdout.trim()
         if (exitCode === 0 && /^#[0-9a-fA-F]{6}$/.test(hex)) return hex
+        if (exitCode === 1 && railAsked.get(theme) === asked) railAsked.delete(theme)
       } catch {
-        // the stock table stands
+        if (railAsked.get(theme) === asked) railAsked.delete(theme)
       }
       return railHex(theme)
     })()
+    p = asked
     railAsked.set(theme, p)
   }
   return p
@@ -493,32 +499,18 @@ function picture(ui: Elements['terminal'], el: Exclude<Drawing, { kind: 'none' }
   )
 }
 
-// The mark is DRAWER_MODULE in claude's environment, claude's pid, set at
-// session start: a hook started after has it in its own environment, and
-// reads it where its parent is that pid (drawer's term.Module). Measured
-// 2026-10-18, CC 2.1.302: a variable set here at session.start reached the
-// MessageDisplay hook, a child's $PPID is claude's, and `claude -p` on a
-// pty starts the session not interactive, with no surface, and asks no
-// ui.render. So the mark is left only where the session is interactive on
-// the terminal, and not in a background job, whose route is hookForm's
-// own. A plugin installed mid-session starts no session here and leaves
-// none; the display hook draws there.
-//
-// live is the mark left outside tmux, where the display hook steps aside
-// and this module draws the main thread's live turn; behind tmux the
-// display hook still draws it, and nothing here changes. A
-// fence the reply has not closed yet is then left to Claude Code until it
-// closes, where the display hook drew it when graphviz read it whole: no
-// process runs while a reply streams, and no partial source is drawn or
-// kept. In a forced job an unclosed fence draws as soon as it lays out.
-// A module reloaded mid-session hears no session start, and reads its
-// mark back off the environment at its first render.
+// live is the main thread outside tmux: there the display hook's picture
+// of the live turn is drawn again here, from the source kept off the
+// stream, at every width. Behind tmux the hook's picture goes down the
+// tmux wire and this module's would be box drawing, so the hook's stands;
+// in a background job the turn is the module's own or the hook's as
+// hookForm says. Read once off claude's environment.
 let live: boolean | undefined
 
 async function liveOf($: EngineInterface) {
   if (live === undefined) {
     try {
-      live = (await $.env.get('DRAWER_MODULE')) !== undefined && (await $.env.get('CLAUDE_CODE_SESSION_KIND')) !== 'bg' && !(await $.env.get('TMUX'))
+      live = (await $.env.get('CLAUDE_CODE_SESSION_KIND')) !== 'bg' && !(await $.env.get('TMUX'))
     } catch {
       live = false
     }
@@ -526,35 +518,122 @@ async function liveOf($: EngineInterface) {
   return live
 }
 
-export const register: Register = (on) => {
-  on('session.start', async ($, e, next) => {
-    const started = await next(e)
-    live = false
-    if (!e.isInteractive || e.surface !== 'terminal') return started
-    try {
-      if ((await $.env.get('CLAUDE_CODE_SESSION_KIND')) === 'bg') return started
-      const pid = (await $.process.run(['sh', '-c', 'echo $PPID'])).stdout.trim()
-      if (/^[0-9]+$/.test(pid)) {
-        await $.env.set('DRAWER_MODULE', pid)
-        live = !(await $.env.get('TMUX'))
-      }
-    } catch {
-      // no mark: the display hook draws the live turn
+// ---- the stream ----
+//
+// The text of the main loop's turns as the model streamed it, by turn, and
+// in a turn by step and content block, the newest turns kept. A turn.step
+// chunk is read and passed on as it came: what leaves the hook is what is
+// shown and recorded, so nothing here rewrites it.
+const kept = new Map<string, Map<string, string>>()
+const keptMost = 4
+
+function keepText(turnId: string, step: number, block: number, text: string) {
+  let turn = kept.get(turnId)
+  if (turn === undefined) {
+    turn = new Map()
+    kept.set(turnId, turn)
+    const oldest = kept.keys().next().value
+    if (kept.size > keptMost && oldest !== undefined) kept.delete(oldest)
+  }
+  const key = `${step}\u0000${block}`
+  turn.set(key, (turn.get(key) ?? '') + text)
+}
+
+// restore cuts a block the display hook drew back into the stretches split
+// would have cut from its source: the prose as shown, each of the hook's
+// drawn blocks a part carrying its fence's source, kept from the stream,
+// with the drawing as its raw, so a picture that does not draw here leaves
+// the hook's standing. It answers the parts of the newest kept block the
+// shown text is the drawing of, and null where none is.
+function restore(shown: string): Part[] | null {
+  if (!shown.includes('```text')) return null
+  for (const turn of [...kept.values()].reverse()) {
+    for (const source of [...turn.values()].reverse()) {
+      const parts = drawingOf(source, shown)
+      if (parts !== null) return parts
     }
-    return started
+  }
+  return null
+}
+
+// drawingOf matches the shown text to a source block, line by line: every
+// stretch of prose as it streamed, and every fence of a picture's either
+// as it streamed, the hook having left it, or as one ```text block in its
+// place, the hook's drawing (drawer's fenced, indented as the fence was).
+// The shown text may stop short of the source, its last line partway, as
+// the display hook's text stands before its last delta; a fence the reply
+// never closed may leave lines after the drawing, given back as prose.
+// Blank lines at either end are Claude Code's to trim.
+function drawingOf(source: string, shown: string): Part[] | null {
+  const ends = (t: string) => t.replace(/^(?:[ \t]*\n)+/, '').replace(/(?:\n[ \t]*)+$/, '')
+  const theirs = split(ends(source))
+  if (!theirs.some((p) => p.src !== undefined)) return null
+  const lines = ends(shown).split('\n')
+  const parts: Part[] = []
+  let r = 0
+  let drew = false
+  for (const p of theirs) {
+    if (r === lines.length) break
+    if (p.src !== undefined) {
+      const f = openerOf(lines[r] ?? '')
+      if (f !== null && f.info === 'text' && columnsOf(f.indent) === p.indent) {
+        let j = r + 1
+        while (j < lines.length && !closes(f, lines[j] ?? '')) j++
+        if (j === lines.length) return null
+        parts.push({ raw: lines.slice(r, j + 1).join('\n'), src: p.src, tag: p.tag, indent: p.indent, closed: true })
+        r = j + 1
+        drew = true
+        continue
+      }
+    }
+    const raw = p.raw.split('\n')
+    const n = Math.min(raw.length, lines.length - r)
+    for (let i = 0; i < n; i++) {
+      const want = (raw[i] ?? '').trimEnd()
+      const got = (lines[r + i] ?? '').trimEnd()
+      if (got !== want && !(r + i === lines.length - 1 && want.startsWith(got))) return null
+    }
+    const whole = n === raw.length && (lines[r + n - 1] ?? '').trimEnd() === (raw[n - 1] ?? '').trimEnd()
+    const shownRaw = lines.slice(r, r + n).join('\n')
+    parts.push(whole ? { ...p, raw: shownRaw } : { raw: shownRaw })
+    r += n
+  }
+  if (r < lines.length) {
+    const last = theirs[theirs.length - 1]
+    const rest = lines.slice(r)
+    if (!(last?.src !== undefined && last.closed === false) && rest.some((l) => l.trim() !== '')) return null
+    parts.push({ raw: rest.join('\n') })
+  }
+  return drew ? parts : null
+}
+
+export const register: Register = (on) => {
+  on('turn.step', async function* ($, e, next) {
+    const keep = e.agentId === undefined && (await liveOf($))
+    const beneath = next(e)
+    for await (const c of beneath) {
+      if (keep && c.kind === 'text') {
+        try {
+          keepText(e.turnId, e.index, c.index, c.text)
+        } catch {
+          // a turn not kept is a turn the hook's drawing stands for
+        }
+      }
+      yield c
+    }
+    return await beneath.result
   })
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.surface !== 'terminal') return next(e)
     const text = e.props.text
     if (!text.includes('```') && !text.includes('~~~') && !anyMarker.test(text)) return next(e)
-    const parts = split(text)
-    const held = await liveOf($)
+    const parts = ((await liveOf($)) && restore(text)) || split(text)
 
     const cols = e.viewport?.columns ?? 0
     const theme = String((await $.settings.read()).theme ?? '')
     const els = await Promise.all(
-      parts.map((p) => (p.src === undefined || (held && !p.closed) ? null : drawOnce($, p.src, cols, p.indent ?? 0, theme, 'element', p.tag))),
+      parts.map((p) => (p.src === undefined ? null : drawOnce($, p.src, cols, p.indent ?? 0, theme, 'element', p.tag))),
     )
 
     // A graph that will not draw is prose again, and so is a notice on a

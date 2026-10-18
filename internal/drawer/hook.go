@@ -130,7 +130,7 @@ func (r run) runHook(ctx context.Context) int {
 		fmt.Print("{}")
 		return 0
 	}
-	// No screen, or the module drawing the live turn: the fence goes on
+	// No screen, or a background job forced to draw Images: the fence goes on
 	// exactly as it arrived, every delta of it — to the file or the pipe,
 	// or to the module — and nothing is held or written down (hookForm says
 	// why).
@@ -186,12 +186,13 @@ func (r run) sessionContext() string {
 	}
 	const write = "For any diagram, write graphviz DOT in a ```dot fence, not mermaid and not ASCII art."
 	const shape = " Up to about a dozen nodes it draws as written; past that it goes top-down and tall."
-	const more = " Where you would place things yourself, an ```svg fence draws its markup as written, " +
-		"on the terminal's own ground, text in a monospace face."
 	const only = " An ```svg fence has no box drawing and shows as source here."
 	switch how {
 	case formPicture:
-		return "drawer: a ```dot fence in a reply is drawn in place, as graphviz's own picture, so everything dot draws, draws. " + write + shape + more + "\n"
+		return "drawer: ```dot and ```svg fences in a reply draw in place, as pictures. " +
+			"A diagram is DOT in a ```dot fence, not mermaid, not ASCII art. " +
+			"A screen, a mockup, a layout is SVG in an ```svg fence, in the reply, not a file, not an artifact. " +
+			"Up to about a dozen nodes a graph draws as written; past that it goes top-down and tall.\n"
 	case formGlyphs:
 		return "drawer: a ```dot fence in a reply is drawn in place, in box-drawing glyphs, in the colours the graph asks for: " +
 			"clusters, node shapes, records, multi-line labels, edge labels and dashed or heavy edges all draw; " +

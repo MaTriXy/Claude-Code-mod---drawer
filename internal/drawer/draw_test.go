@@ -57,8 +57,7 @@ func pictureAt(t *testing.T) (run, string) {
 // terminal is the source. Screen and mosh are glyphs. A background job
 // forced to draw Images leaves the fence to the module, whoever watches;
 // one not forced, watched from behind any of them or tmux or by nobody, is
-// glyphs. On the main thread a module that left its mark draws, outside
-// tmux; behind tmux, or with no mark, the hook draws.
+// glyphs.
 // Everything else is a picture: the terminal's name and its cell size are
 // not asked, and tmux in front of claude is the wire's question, not this
 // one.
@@ -72,13 +71,6 @@ func TestTheHooksFormReadsThePlace(t *testing.T) {
 		{"a tmux pane", place{tty: true, tmux: true}, formPicture},
 		{"a tmux pane, forced", place{tty: true, tmux: true, forced: true}, formPicture},
 		{"forced, in the foreground", place{tty: true, forced: true}, formPicture},
-		{"a window, the module's mark", place{tty: true, module: true}, formModule},
-		{"a window, the module's mark, forced", place{tty: true, module: true, forced: true}, formModule},
-		{"a tmux pane, the module's mark", place{tty: true, tmux: true, module: true}, formPicture},
-		{"screen, the module's mark", place{tty: true, screen: true, module: true}, formGlyphs},
-		{"mosh, the module's mark", place{tty: true, mosh: true, module: true}, formGlyphs},
-		{"claude -p > file, the module's mark", place{module: true}, formSource},
-		{"a background job, the module's mark", place{tty: true, bg: true, module: true}, formPicture},
 		{"claude -p > file", place{}, formSource},
 		{"claude -p > file, under screen", place{screen: true}, formSource},
 		{"screen", place{tty: true, screen: true}, formGlyphs},

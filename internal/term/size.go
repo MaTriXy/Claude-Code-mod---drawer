@@ -149,23 +149,6 @@ func Forced() bool {
 	return os.Getenv(k) != "" || parentEnv(k) != ""
 }
 
-// ModuleMark is DRAWER_MODULE as this process holds it: the pid of the
-// claude whose hooks module draws its live turn, set by hooks/render.tsx
-// at session.start where the session is interactive on a terminal. The
-// module sets it in claude's environment while claude runs, so a hook
-// started after has it in its own; measured 2026-10-18, CC 2.1.302. The
-// parent's environ is claude's environment as it started, and is not
-// asked.
-func ModuleMark() string { return os.Getenv("DRAWER_MODULE") }
-
-// Module says the mark names this process's parent: the module draws this
-// claude's live turn. A claude started under another inherits the other's
-// mark, and the pid tells them apart.
-func Module() bool {
-	m := ModuleMark()
-	return m != "" && m == strconv.Itoa(os.Getppid())
-}
-
 // Screen says GNU screen is between claude and the terminal: STY, which
 // screen sets in every window it opens. Claude Code draws no Image where
 // it is set, read from the 2.1.283 binary, and drawer has no wrap for

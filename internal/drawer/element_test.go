@@ -246,17 +246,16 @@ func TestTheElementFormIsClaudeCodesImageRule(t *testing.T) {
 }
 
 // Every place the hook leaves a fence for the module, the module draws it
-// as a picture unless tmux or a job's viewer behind tmux, screen or mosh
-// stands in the way, and there as the glyphs: the forced job and the main
-// thread under the module's mark are where the two rules meet. Where
-// screen or mosh carries claude itself, the hook draws the glyphs and
-// leaves nothing.
+// as a picture unless tmux or a viewer behind tmux, screen or mosh stands
+// in the way, and there as the glyphs: the forced job is the one place the
+// two rules meet. Where screen or mosh carries claude itself, the hook
+// draws the glyphs and leaves nothing.
 func TestWhatTheHookLeavesTheModuleDraws(t *testing.T) {
 	views := []term.View{term.ViewUnknown, term.ViewNobody, term.ViewDirect, term.ViewBehind}
-	for bits := 0; bits < 1<<7; bits++ {
+	for bits := 0; bits < 1<<6; bits++ {
 		for _, watch := range views {
 			at := place{tty: bits&1 != 0, tmux: bits&2 != 0, screen: bits&4 != 0, mosh: bits&8 != 0,
-				bg: bits&16 != 0, forced: bits&32 != 0, module: bits&64 != 0, watch: watch}
+				bg: bits&16 != 0, forced: bits&32 != 0, watch: watch}
 			if hookForm(at) != formModule {
 				continue
 			}
@@ -264,7 +263,7 @@ func TestWhatTheHookLeavesTheModuleDraws(t *testing.T) {
 				t.Errorf("%+v: the hook leaves the fence where no picture can go", at)
 			}
 			want := formPicture
-			if at.tmux || (at.bg && watch == term.ViewBehind) {
+			if at.tmux || watch == term.ViewBehind {
 				want = formGlyphs
 			}
 			if got := elementForm(at); got != want {

@@ -60,9 +60,10 @@ function stand(on: On, run: Run = IMAGE, listRun?: Drawing) {
 }
 
 // shown is the stand-in's drawing of prose: the text, the bullet before it
-// when it opens a reply, and an escape as ␛, which a Text may not hold.
+// when it opens a reply, an escape as ␛ and kitty's placeholder as ▮, which
+// a Text may not hold.
 function shown(text: string, first: boolean) {
-  return (first ? '● ' : '') + text.replaceAll('\x1b', '␛')
+  return (first ? '● ' : '') + text.replaceAll('\x1b', '␛').replaceAll('\u{10EEEE}', '▮')
 }
 
 // holdsImage says a Box found in the tree has the picture as a child.
@@ -70,13 +71,13 @@ function holdsImage(box: { children: unknown[] }) {
   return box.children.some((c) => typeof c === 'object' && c !== null && (c as { type?: unknown }).type === 'Image')
 }
 
-function mount($: Engine, text: string, isFirstOfReply = true) {
+function mount($: Engine, text: string, isFirstOfReply = true, columns = 100) {
   return $.ui.mount({
     plugin: 'drawer',
     surface: 'terminal',
     component: 'AssistantMessage',
     props: { text, isFirstOfReply },
-    viewport: { columns: 100, rows: 40 },
+    viewport: { columns, rows: 40 },
   })
 }
 
@@ -335,5 +336,194 @@ describe('a fence in another language', () => {
       ['element', '100', '0'],
     ])
     expect(await ui.find({ type: 'Text', text: /<svg/ })).toBeUndefined()
+  })
+})
+
+// ---- the live turn ----
+//
+// The display hook draws the main thread's live turn and ui.render is
+// handed its drawing once the message is complete. The model's text, as
+// turn.step streamed it, says which fence each drawn block stood for.
+
+// CELLS is a row of the hook's picture: kitty's placeholder with its
+// diacritics, as the hook writes it; the colour that names the image is
+// left off, as a Text may not hold an escape.
+const CELLS = '\u{10EEEE}\u0305\u0305\u{10EEEE}\u0305\u030D'
+
+// place stands claude's environment in: tmux or none, the main thread.
+function place(on: On, tmux?: string) {
+  on('env.get', async (_, e) => ({ value: e.name === 'TMUX' ? tmux : undefined }))
+}
+
+// model stands the model beneath: a step streams the text it is handed
+// next, cut into those chunks. stream plays one step of a turn through the
+// chain and answers what came out the top.
+function model(on: On) {
+  const next: { chunks: string[] } = { chunks: [] }
+  on('turn.step', async function* (_, e) {
+    const chunks = next.chunks
+    for (const text of chunks) yield { kind: 'text' as const, index: 0, text }
+    return { turnId: e.turnId, index: e.index, answer: chunks.join(''), toolUses: [], stopReason: 'end_turn' as const, usage: null }
+  })
+  return next
+}
+
+async function stream($: Engine, next: { chunks: string[] }, chunks: string[], at: { turnId?: string; agentId?: string } = {}) {
+  next.chunks = chunks
+  const out: unknown[] = []
+  const s = $.turn.step({ turnId: at.turnId ?? 't1', index: 0, model: 'haiku', messageCount: 1, ...(at.agentId ? { agentId: at.agentId } : {}) })
+  let r = await s.next()
+  while (!r.done) {
+    out.push(r.value)
+    r = await s.next()
+  }
+  return { out, result: r.value }
+}
+
+describe("the live turn: the display hook's drawing drawn again from the source the stream carried", () => {
+  const said = ['above\n\n```d', 'ot\ndigraph { a -', '> b }\n```\n\nbelow']
+  const drawn = `above\n\n\`\`\`text\n${CELLS}\n${CELLS}\n\`\`\`\n\nbelow`
+
+  test('every chunk passes on as it came, and the step answers as beneath', async ($, on) => {
+    stand(on)
+    place(on)
+    const m = model(on)
+    const { out, result } = await stream($, m, said)
+    expect(out).toEqual(said.map((text) => ({ kind: 'text', index: 0, text })))
+    expect(result.answer).toBe(said.join(''))
+  })
+
+  test('is a picture from the fence it stood for, the prose as shown', async ($, on) => {
+    const asked = stand(on)
+    place(on)
+    const m = model(on)
+    await stream($, m, said)
+    const ui = await mount($, drawn)
+    expect(asked).toEqual([{ src: 'digraph { a -> b }', cols: '100', indent: '0' }])
+    expect(await ui.find({ type: 'Image' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '● above' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /```text/ })).toBeUndefined()
+  })
+
+  test('is drawn again at each width', async ($, on) => {
+    const asked = stand(on)
+    place(on)
+    const m = model(on)
+    await stream($, m, said)
+    await mount($, drawn, true, 120)
+    await mount($, drawn, true, 80)
+    await mount($, drawn, true, 120)
+    expect(asked.map((a) => a.cols)).toEqual(['120', '80'])
+  })
+
+  test('matches the drawn blocks to the fences in order, past a fence the hook left and a ```text the model wrote', async ($, on) => {
+    const asked = stand(on)
+    place(on)
+    const source = '```dot\ndigraph { a -> b }\n```\nmid\n```text\nplain\n```\n```dot\ndigraph { c -> d }\n```\n```svg\n<svg/>\n```'
+    const m = model(on)
+    await stream($, m, [source])
+    const shown = `\`\`\`text\n${CELLS}\n\`\`\`\nmid\n\`\`\`text\nplain\n\`\`\`\n\`\`\`dot\ndigraph { c -> d }\n\`\`\`\n\`\`\`text\n╭─╮\n\`\`\``
+    const ui = await mount($, shown)
+    expect(asked.map((a) => a.src)).toEqual(['digraph { a -> b }', 'digraph { c -> d }', '<svg/>'])
+    expect(await ui.findAll({ type: 'Image' })).toHaveLength(3)
+    expect(await ui.find({ type: 'Text', text: /plain/ })).toBeDefined()
+  })
+
+  test('is matched before the last delta is shown, the prose short of the stream', async ($, on) => {
+    const asked = stand(on)
+    place(on)
+    const m = model(on)
+    await stream($, m, [...said, ' and more after'])
+    const ui = await mount($, drawn.replace('below', 'bel'))
+    expect(asked).toEqual([{ src: 'digraph { a -> b }', cols: '100', indent: '0' }])
+    expect(await ui.find({ type: 'Text', text: 'bel' })).toBeDefined()
+  })
+
+  test('draws a fence under a list item in its indent', async ($, on) => {
+    const asked = stand(on)
+    place(on)
+    const m = model(on)
+    await stream($, m, ['- the flow:\n\n  ```dot\n  digraph { a -> b }\n  ```\n\n- done'])
+    await mount($, `- the flow:\n\n  \`\`\`text\n  ${CELLS}\n  \`\`\`\n\n- done`, false)
+    expect(asked).toEqual([{ src: 'digraph { a -> b }', cols: '100', indent: '2' }])
+  })
+
+  test('leaves the drawing standing where the picture does not draw', async ($, on) => {
+    stand(on, { kind: 'none' })
+    place(on)
+    const m = model(on)
+    await stream($, m, said)
+    const ui = await mount($, drawn)
+    expect(await ui.find({ type: 'Text', text: shown(drawn, true) })).toBeDefined()
+  })
+
+  test('leaves it standing where the prose is not the stream\'s', async ($, on) => {
+    const asked = stand(on)
+    place(on)
+    const m = model(on)
+    await stream($, m, said)
+    const other = drawn.replace('below', 'elsewhere')
+    const ui = await mount($, other)
+    expect(asked).toEqual([])
+    expect(await ui.find({ type: 'Text', text: shown(other, true) })).toBeDefined()
+  })
+
+  test('leaves it standing behind tmux, where the hook drew down its wire', async ($, on) => {
+    const asked = stand(on)
+    place(on, '/tmp/tmux-1000/default,1,0')
+    const m = model(on)
+    await stream($, m, said)
+    await mount($, drawn)
+    expect(asked).toEqual([])
+  })
+
+  test("keeps no subagent's stream", async ($, on) => {
+    const asked = stand(on)
+    place(on)
+    const m = model(on)
+    await stream($, m, said, { agentId: 'a1' })
+    await mount($, drawn)
+    expect(asked).toEqual([])
+  })
+
+  test('keeps the last few turns, and the oldest goes', async ($, on) => {
+    const asked = stand(on)
+    place(on)
+    const m = model(on)
+    await stream($, m, said, { turnId: 'old' })
+    for (const t of ['t2', 't3', 't4', 't5']) {
+      await stream($, m, [`turn ${t}\n\`\`\`dot\ndigraph { ${t} }\n\`\`\``], { turnId: t })
+    }
+    await mount($, drawn)
+    expect(asked).toEqual([])
+    await mount($, `turn t2\n\`\`\`text\n${CELLS}\n\`\`\``)
+    expect(asked.map((a) => a.src)).toEqual(['digraph { t2 }'])
+  })
+})
+
+describe('the rail colour', () => {
+  test('a run that died is not kept: the next render asks again', async ($, on) => {
+    let runs = 0
+    on('ui.render', { component: 'AssistantMessage' }, async ($, e) => {
+      const { Text } = $.ui.resolve(e)
+      return <Text>{e.props.text}</Text>
+    })
+    on('settings.read', async () => ({ value: {} }))
+    on('process.run', async (_, e) => {
+      const out = { stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      if (e.argv[1] === 'rail') {
+        runs++
+        return runs === 1 ? { value: { ...out, exitCode: 1, stdout: '' } } : { value: { ...out, exitCode: 0, stdout: '#0b1419\n' } }
+      }
+      if (e.argv[1] === 'list') return { value: { ...out, exitCode: 2, stdout: '' } }
+      return { value: { ...out, exitCode: 0, stdout: 'Linux\n' } }
+    })
+    const rail = async (ui: Awaited<ReturnType<typeof mount>>) =>
+      (await ui.findAll({ type: 'Box' })).find((b) => b.props.width === 1 && typeof b.props.backgroundColor === 'string')?.props.backgroundColor
+    expect(await rail(await mount($, '- a\n- b'))).toBe('#373737')
+    expect(await rail(await mount($, '- a\n- c'))).toBe('#0b1419')
+    await mount($, '- a\n- d')
+    expect(runs).toBe(2)
   })
 })

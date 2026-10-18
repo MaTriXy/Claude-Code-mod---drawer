@@ -636,14 +636,14 @@ func TestTheContextLineSaysWhatWillDraw(t *testing.T) {
 		at   place
 		says string
 	}{
-		{"a window", place{tty: true}, "graphviz's own picture"},
+		{"a window", place{tty: true}, "draw in place, as pictures"},
 		{"claude -p > file", place{}, "stays as DOT"},
 		{"mosh", place{tty: true, mosh: true}, "box-drawing glyphs"},
-		{"a forced background job", place{tty: true, bg: true, forced: true}, "graphviz's own picture"},
+		{"a forced background job", place{tty: true, bg: true, forced: true}, "draw in place, as pictures"},
 		{"a forced background job under tmux", place{tty: true, tmux: true, bg: true, forced: true}, "box-drawing glyphs"},
 	} {
 		line := (run{at: c.at}).sessionContext()
-		if !strings.Contains(line, c.says) || !strings.HasPrefix(line, "drawer: a ```dot fence in a reply ") {
+		if !strings.Contains(line, c.says) || !strings.HasPrefix(line, "drawer: ") {
 			t.Errorf("%s: the line does not say %q:\n%s", c.name, c.says, line)
 		}
 	}

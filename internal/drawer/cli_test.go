@@ -128,7 +128,6 @@ func TestTheDoctorDoorSaysTheWindowItWasHanded(t *testing.T) {
 // was written on and a pipe on CI, so a law that probed would read a
 // different window in each place.
 func TestDoctorSaysWhatAHookWouldSee(t *testing.T) {
-	t.Setenv("DRAWER_MODULE", "")
 	t.Setenv("TERM", "dumb")
 	t.Setenv("TMUX", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
@@ -146,7 +145,6 @@ func TestDoctorSaysWhatAHookWouldSee(t *testing.T) {
 		"mosh: no",
 		"job: foreground",
 		"images forced: no",
-		"mark: none: no hooks module draws this claude's live turn, and the hook draws it",
 		"columns: 100 (from default)",
 		"cell: unknown: the terminal did not say; a picture is cut for 9x20",
 		"hook: source: claude's output is not a terminal, so the fence stays as it arrived",
@@ -163,8 +161,8 @@ func TestDoctorSaysWhatAHookWouldSee(t *testing.T) {
 			t.Errorf("line %d is %q, want it to open %q", i+1, said[i], w)
 		}
 	}
-	if !strings.HasSuffix(said[14], " (writable)") {
-		t.Errorf("a state directory this law just made is not writable: %q", said[14])
+	if !strings.HasSuffix(said[13], " (writable)") {
+		t.Errorf("a state directory this law just made is not writable: %q", said[13])
 	}
 }
 
@@ -424,7 +422,6 @@ func TestTheDoctorsHookLineIsWhatThisWireGets(t *testing.T) {
 // nobody forced gets the hook's picture and the module's glyphs; a forced
 // tmux pane gets the hook's picture and, on the module's screens, glyphs.
 func TestTheDoctorSaysWhoDrawsWhere(t *testing.T) {
-	t.Setenv("DRAWER_MODULE", "")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("DRAWER_STATE", t.TempDir())
 	const nobody = "nobody is watching this job, and a picture drawn now is a blank box in any window that attaches"
@@ -436,9 +433,6 @@ func TestTheDoctorSaysWhoDrawsWhere(t *testing.T) {
 	}{
 		{"a forced background job", place{tty: true, bg: true, forced: true},
 			"hook: module: a background job with images forced, so the fence goes to the module as it arrived",
-			"module: picture, as Claude Code's Image"},
-		{"a window the module left its mark in", place{tty: true, module: true},
-			"hook: module: a hooks module left its mark, so the fence goes to it as it arrived and it draws the live turn as Claude Code's Image",
 			"module: picture, as Claude Code's Image"},
 		{"a background job", place{tty: true, bg: true},
 			"hook: picture",
