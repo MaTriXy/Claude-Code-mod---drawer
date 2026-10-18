@@ -2,6 +2,7 @@
 cols    110
 lines   46
 model   sonnet
+args    --disallowedTools Artifact
 plugin  drawer@cyberware
 env     DRAWER_THEME=~/.dotfiles/drawer/deck.dot
 type    18
@@ -10,7 +11,7 @@ hold    4
 fps     15
 status  on
 
-> Mock up the invoices screen for a landlord app as an svg: a grid of tenant, rent, due, paid. Dark, cyan on blue-black.
+> Mock up the invoices screen for a landlord app in an svg fence: a grid of tenant, rent, due, paid. Dark, cyan on blue-black.
 wait final
 
 > Put the cursor on the second row.
