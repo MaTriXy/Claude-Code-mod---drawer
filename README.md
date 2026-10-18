@@ -12,7 +12,13 @@ and it scrolls past like any other line.
 Under it: Claude writes Graphviz or SVG, drawer renders it in place. One
 binary, kitty or ghostty, two lines to install.
 
+The model drawing while it thinks:
+
 ![a live session](demo/session.gif)
+
+A screen mocked up in the reply:
+
+![a screen mocked up in the reply](demo/mock/take.gif)
 
 ## install
 
@@ -20,9 +26,7 @@ binary, kitty or ghostty, two lines to install.
     /plugin install drawer@cyberware
 
 Then ask for a graph. Nothing else is installed: graphviz, resvg and the
-type are in the binary. drawer is on
-[cyberware.sh](https://github.com/Sureffi/cyberware.sh), the shelf the
-first line adds.
+type are in the binary.
 
 drawer is for kitty and ghostty; in other terminals a picture is empty boxes.
 
