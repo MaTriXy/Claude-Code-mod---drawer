@@ -43,14 +43,15 @@ import (
 )
 
 // claudePalettes is Claude Code's stock palettes, the six keys the mapping
-// reads, as read from the 2.1.257 binary. The two ansi themes name
+// reads, as read from the 2.1.257 binary, and suggestion, an inline code
+// span's ink in a list, as read from the 2.1.302 binary. The two ansi themes name
 // terminal palette slots a picture cannot use, and draw with their base's
 // colours.
 var claudePalettes = map[string]map[string]string{
-	"dark":             {"claude": "#d77757", "text": "#ffffff", "subtle": "#505050", "inactive": "#999999", "success": "#4eba65", "userMessageBackground": "#373737"},
-	"light":            {"claude": "#d77757", "text": "#000000", "subtle": "#afafaf", "inactive": "#666666", "success": "#2c7a39", "userMessageBackground": "#f0f0f0"},
-	"dark-daltonized":  {"claude": "#ff9933", "text": "#ffffff", "subtle": "#505050", "inactive": "#999999", "success": "#3399ff", "userMessageBackground": "#373737"},
-	"light-daltonized": {"claude": "#ff9933", "text": "#000000", "subtle": "#afafaf", "inactive": "#666666", "success": "#006699", "userMessageBackground": "#dcdcdc"},
+	"dark":             {"claude": "#d77757", "text": "#ffffff", "subtle": "#505050", "inactive": "#999999", "success": "#4eba65", "userMessageBackground": "#373737", "suggestion": "#b1b9f9"},
+	"light":            {"claude": "#d77757", "text": "#000000", "subtle": "#afafaf", "inactive": "#666666", "success": "#2c7a39", "userMessageBackground": "#f0f0f0", "suggestion": "#5769f7"},
+	"dark-daltonized":  {"claude": "#ff9933", "text": "#ffffff", "subtle": "#505050", "inactive": "#999999", "success": "#3399ff", "userMessageBackground": "#373737", "suggestion": "#99ccff"},
+	"light-daltonized": {"claude": "#ff9933", "text": "#000000", "subtle": "#afafaf", "inactive": "#666666", "success": "#006699", "userMessageBackground": "#dcdcdc", "suggestion": "#3366ff"},
 }
 
 // ClaudeDOT is Claude Code's theme as a theme: its palette on the
@@ -115,6 +116,11 @@ func UserMessageBackground() string { return claudePalette()["userMessageBackgro
 // Subtle is the theme's quiet stroke: what Claude Code draws structure
 // nobody coloured in. The -list door's rail hairlines are painted in it.
 func Subtle() string { return claudePalette()["subtle"] }
+
+// Suggestion is the colour Claude Code draws a Text named suggestion in:
+// the -list door's inline code where the theme file names none. The
+// display hook writes it as the hex where the module names it.
+func Suggestion() string { return claudePalette()["suggestion"] }
 
 // claudePalette is that palette with the overrides laid over it. An
 // override is taken as #rrggbb, #rgb or rgb(r,g,b); one in any other form —

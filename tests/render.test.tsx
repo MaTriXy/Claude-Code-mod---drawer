@@ -35,9 +35,10 @@ type Run = Drawing | 'exit 1' | 'timeout'
 // stand registers the engine beneath the module: prose drawn as one Text
 // with its text, a bullet marked when it opens a reply, and a binary that
 // answers `element` with the given run. It returns what the binary was
-// asked to draw: the source, the columns and the indent.
+// asked to draw: the source, the columns and the indent; and as lists,
+// each list it was asked for, its columns and its source.
 function stand(on: On, run: Run = IMAGE, listRun?: Drawing) {
-  const asked: { src?: string; cols?: string; indent?: string }[] = []
+  const asked = Object.assign([] as { src?: string; cols?: string; indent?: string }[], { lists: [] as string[] })
   on('ui.render', { component: 'AssistantMessage' }, async ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>{shown(e.props.text, e.props.isFirstOfReply)}</Text>
@@ -47,6 +48,7 @@ function stand(on: On, run: Run = IMAGE, listRun?: Drawing) {
     const out = { stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
     if (e.argv[1] === 'rail') return { value: { ...out, exitCode: 0, stdout: '#0b1419\n' } }
     if (e.argv[1] === 'list') {
+      asked.lists.push(`${e.argv[2]} ${e.init?.stdin}`)
       if (listRun === undefined) return { value: { ...out, exitCode: 2, stdout: '' } } // a binary without the door
       return { value: { ...out, exitCode: 0, stdout: JSON.stringify(listRun) } }
     }
@@ -440,6 +442,30 @@ describe("the live turn: the display hook's drawing drawn again from the source 
     expect(asked).toEqual([{ src: 'digraph { a -> b }', cols: '90', indent: '0' }])
     await mount($, drawn, true, 90)
     expect(asked).toHaveLength(1)
+  })
+
+  test("a list the hook drew is the list door's rows at this width, from the source the stream carried", async ($, on) => {
+    const asked = stand(on, IMAGE, { kind: 'text', lines: [[{ t: 'ROW a' }], [{ t: 'ROW b' }]] })
+    place(on)
+    const m = model(on)
+    await stream($, m, ['so:\n- a **x**\n- b\n\nafter'])
+    const ui = await mount($, 'so:\n```text\n  ▪ a x\n  ▪ b\n```\n\nafter', true, 90)
+    expect(asked.lists).toContain('90 - a **x**\n- b')
+    expect(await ui.find({ type: 'Text', text: 'ROW b' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /▪ a x/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: 'after' })).toBeDefined()
+  })
+
+  test('a list is drawn when the stream ends it, and the render finds it drawn', async ($, on) => {
+    const asked = stand(on, IMAGE, { kind: 'text', lines: [[{ t: 'ROW' }]] })
+    place(on)
+    const m = model(on)
+    await mount($, 'an earlier reply', true, 90)
+    await stream($, m, ['- a\n- b\n', '\nafter'])
+    await new Promise((done) => setTimeout(done, 50))
+    expect(asked.lists).toEqual(['90 - a\n- b'])
+    await mount($, '```text\n  ▪ a\n  ▪ b\n```\n\nafter', true, 90)
+    expect(asked.lists).toHaveLength(1)
   })
 
   test('is matched before the last delta is shown, the prose short of the stream', async ($, on) => {

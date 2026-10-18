@@ -93,7 +93,7 @@ function columnsOf(indent: string) {
 // A stretch of a block: prose, or a picture's fence with its source cut
 // out and the language it is in (drawer's Opener.Tag).
 type Tag = 'dot' | 'svg'
-type Part = { raw: string; src?: string; tag?: Tag; indent?: number; closed?: boolean }
+type Part = { raw: string; src?: string; tag?: Tag; indent?: number; closed?: boolean; list?: string[] }
 
 function tagOf(info: string): Tag {
   return info === 'svg' ? 'svg' : 'dot'
@@ -546,23 +546,40 @@ function keepText(turnId: string, step: number, block: number, text: string): st
 const ends = (t: string) => t.replace(/^(?:[ \t]*\n)+/, '').replace(/(?:\n[ \t]*)+$/, '')
 
 // The picture of a fence is drawn as soon as the stream closes the fence,
-// at the columns the last render reported, so the render that comes once
-// the message is complete finds it drawn (drawOnce) and does not wait on
-// the binary. Measured 2026-10-18, CC 2.1.302: a render that waited on its
-// first draw left the whole reply blank for two to four frames. warmed
-// counts the closed fences of each kept block already asked for.
+// and a list's rows as soon as the list ends, at the columns the last
+// render reported, so the render that comes once the message is complete
+// finds them drawn (drawOnce) and does not wait on the binary. warmed is
+// the drawings each kept block has asked for.
 let lastColumns = 0
-const warmed = new Map<string, number>()
+const warmed = new Map<string, Set<string>>()
 
-async function warm($: EngineInterface, key: string, text: string) {
-  const fences = split(ends(text)).filter((p) => p.src !== undefined && p.closed)
-  const from = warmed.get(key) ?? 0
-  if (fences.length <= from || lastColumns <= 0) return
-  warmed.set(key, fences.length)
-  if (warmed.size > drawnMost) warmed.delete(warmed.keys().next().value ?? key)
+async function warm($: EngineInterface, key: string, text: string, done: boolean) {
+  if (lastColumns <= 0) return
+  const asks: { src: string; indent: number; door: 'element' | 'list'; tag?: Tag }[] = []
+  const parts = split(ends(text))
+  parts.forEach((p, i) => {
+    if (p.src !== undefined) {
+      if (p.closed) asks.push({ src: p.src, indent: p.indent ?? 0, door: 'element', tag: p.tag })
+      return
+    }
+    const pieces = cutListsSafe(p.raw)
+    pieces.forEach((piece, k) => {
+      const last = i === parts.length - 1 && k === pieces.length - 1
+      if ('list' in piece && (done || !last)) asks.push({ src: piece.list.join('\n'), indent: 0, door: 'list' })
+    })
+  })
+  let had = warmed.get(key)
+  if (had === undefined) {
+    had = new Set()
+    warmed.set(key, had)
+    if (warmed.size > drawnMost) warmed.delete(warmed.keys().next().value ?? key)
+  }
   const cols = lastColumns
+  const fresh = asks.filter((a) => !had.has(`${a.door}\u0000${cols}\u0000${a.src}`))
+  if (fresh.length === 0) return
+  for (const a of fresh) had.add(`${a.door}\u0000${cols}\u0000${a.src}`)
   const theme = String((await $.settings.read()).theme ?? '')
-  for (const p of fences.slice(from)) void drawOnce($, p.src ?? '', cols, p.indent ?? 0, theme, 'element', p.tag)
+  for (const a of fresh) void drawOnce($, a.src, cols, a.indent, theme, a.door, a.tag)
 }
 
 // restore cuts a block the display hook drew back into the stretches split
@@ -583,34 +600,33 @@ function restore(shown: string): Part[] | null {
 }
 
 // drawingOf matches the shown text to a source block, line by line: every
-// stretch of prose as it streamed, and every fence of a picture's either
-// as it streamed, the hook having left it, or as one ```text block in its
-// place, the hook's drawing (drawer's fenced, indented as the fence was).
-// The shown text may stop short of the source, its last line partway, as
-// the display hook's text stands before its last delta; a fence the reply
-// never closed may leave lines after the drawing, given back as prose.
+// stretch of prose as it streamed; every fence of a picture's either as it
+// streamed, the hook having left it, or as one ```text block in its place,
+// the hook's drawing (drawer's fenced, indented as the fence was); and
+// every list either as it streamed or as one ```text block at the margin,
+// the hook's rows (drawer's liststream.go), cut as cutLists cuts it. The
+// shown text may stop short of the source, its last line partway or a
+// list's block not yet closed, as the display hook's text stands before
+// its last delta; a fence the reply never closed may leave lines after the
+// drawing, given back as prose.
 function drawingOf(source: string, shown: string): Part[] | null {
   const theirs = split(ends(source))
-  if (!theirs.some((p) => p.src !== undefined)) return null
   const lines = ends(shown).split('\n')
   const parts: Part[] = []
   let r = 0
   let drew = false
-  for (const p of theirs) {
-    if (r === lines.length) break
-    if (p.src !== undefined) {
-      const f = openerOf(lines[r] ?? '')
-      if (f !== null && f.info === 'text' && columnsOf(f.indent) === p.indent) {
-        let j = r + 1
-        while (j < lines.length && !closes(f, lines[j] ?? '')) j++
-        if (j === lines.length) return null
-        parts.push({ raw: lines.slice(r, j + 1).join('\n'), src: p.src, tag: p.tag, indent: p.indent, closed: true })
-        r = j + 1
-        drew = true
-        continue
-      }
-    }
-    const raw = p.raw.split('\n')
+  // block is the last line of the hook's ```text block at r, standing in
+  // that many columns, or -1 where none stands there.
+  const block = (indent: number) => {
+    const f = openerOf(lines[r] ?? '')
+    if (f === null || f.info !== 'text' || columnsOf(f.indent) !== indent) return -1
+    let j = r + 1
+    while (j < lines.length && !closes(f, lines[j] ?? '')) j++
+    return Math.min(j, lines.length - 1)
+  }
+  // asShown takes a stretch's lines as they stand at r: whole, or cut short
+  // where the shown text ends; null where it differs.
+  const asShown = (raw: string[]): { raw: string; whole: boolean } | null => {
     const n = Math.min(raw.length, lines.length - r)
     for (let i = 0; i < n; i++) {
       const want = (raw[i] ?? '').trimEnd()
@@ -618,9 +634,40 @@ function drawingOf(source: string, shown: string): Part[] | null {
       if (got !== want && !(r + i === lines.length - 1 && want.startsWith(got))) return null
     }
     const whole = n === raw.length && (lines[r + n - 1] ?? '').trimEnd() === (raw[n - 1] ?? '').trimEnd()
-    const shownRaw = lines.slice(r, r + n).join('\n')
-    parts.push(whole ? { ...p, raw: shownRaw } : { raw: shownRaw })
+    const got = { raw: lines.slice(r, r + n).join('\n'), whole }
     r += n
+    return got
+  }
+  for (const p of theirs) {
+    if (r === lines.length) break
+    if (p.src !== undefined) {
+      const j = block(p.indent ?? 0)
+      if (j >= 0) {
+        parts.push({ raw: lines.slice(r, j + 1).join('\n'), src: p.src, tag: p.tag, indent: p.indent, closed: true })
+        r = j + 1
+        drew = true
+        continue
+      }
+      const got = asShown(p.raw.split('\n'))
+      if (got === null) return null
+      parts.push(got.whole ? { ...p, raw: got.raw } : { raw: got.raw })
+      continue
+    }
+    for (const piece of cutListsSafe(p.raw)) {
+      if (r === lines.length) break
+      if ('list' in piece) {
+        const j = block(0)
+        if (j >= 0) {
+          parts.push({ raw: lines.slice(r, j + 1).join('\n'), list: piece.list })
+          r = j + 1
+          drew = true
+          continue
+        }
+      }
+      const got = asShown('list' in piece ? piece.list : piece.prose.split('\n'))
+      if (got === null) return null
+      parts.push({ raw: got.raw })
+    }
   }
   if (r < lines.length) {
     const last = theirs[theirs.length - 1]
@@ -639,12 +686,17 @@ export const register: Register = (on) => {
       if (keep && c.kind === 'text') {
         try {
           const whole = keepText(e.turnId, e.index, c.index, c.text)
-          if (/[`~]/.test(c.text)) warm($, `${e.turnId}\u0000${e.index}\u0000${c.index}`, whole).catch(() => {})
+          if (/[`~\n]/.test(c.text)) warm($, `${e.turnId}\u0000${e.index}\u0000${c.index}`, whole, false).catch(() => {})
         } catch {
           // a turn not kept is a turn the hook's drawing stands for
         }
       }
       yield c
+    }
+    if (keep) {
+      for (const [k, whole] of kept.get(e.turnId) ?? []) {
+        if (k.startsWith(`${e.index}\u0000`)) warm($, `${e.turnId}\u0000${k}`, whole, true).catch(() => {})
+      }
     }
     return await beneath.result
   })
@@ -673,6 +725,10 @@ export const register: Register = (on) => {
     const blocks: ({ prose: string; el?: undefined } | { el: Exclude<Drawing, { kind: 'none' }>; indent: number })[] = []
     let prose: string[] = []
     parts.forEach((p, i) => {
+      if (p.list !== undefined) {
+        prose.push(p.list.join('\n'))
+        return
+      }
       const el = els[i]
       if (!el || el.kind === 'none' || (el.notice && !p.closed)) {
         prose.push(p.raw)

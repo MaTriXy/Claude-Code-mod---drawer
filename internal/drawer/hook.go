@@ -152,15 +152,18 @@ func (r run) runHook(ctx context.Context) int {
 	st, done := takeTurn(in.MessageID, in.Index, turnPatience)
 	defer done()
 	before := st
-	text := fence.Stream(ctx, in.Delta, in.Final, &st, func(src string, indent int) []string {
+	text := fence.Stream(ctx, in.Delta, in.Final, &st.State, func(src string, indent int) []string {
 		return r.drawFence(ctx, st.Fence.Tag(), src, width-indent)
 	})
+	if r.listsHere() {
+		text = streamLists(text, in.Final, &st.List, listDrawing(width, r.listInks()))
+	}
 	st.Next = max(st.Next, in.Index+1)
 	saveState(in.MessageID, st, in.Final)
 	// Nothing held, nothing drawn, nothing suppressed: let CC display its
 	// own delta rather than handing back a copy of it.
-	if !before.InFence && !before.PendingClose && before.Buf == "" &&
-		!st.InFence && !st.PendingClose && st.Buf == "" && text == in.Delta {
+	if !before.InFence && !before.PendingClose && before.Buf == "" && before.List.Carry == "" && !before.List.In &&
+		!st.InFence && !st.PendingClose && st.Buf == "" && st.List.Carry == "" && !st.List.In && text == in.Delta {
 		fmt.Print("{}")
 		return 0
 	}

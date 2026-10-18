@@ -135,17 +135,7 @@ func Main(args []string) int {
 		}
 		return 0
 	case *listDoor:
-		ink := inks{rail: theme.Subtle(), code: "suggestion"}
-		if th != nil {
-			if c := th.Rail(); c != "" {
-				ink.rail = c
-			}
-			ink.marker = th.Marker()
-			if c := th.Code(); c != "" {
-				ink.code = c
-			}
-		}
-		return runList(ctx, *cols, *indent, ink)
+		return runList(ctx, *cols, *indent, listInks(th))
 	}
 
 	r := newRun(ctx, *hooktee, inf)

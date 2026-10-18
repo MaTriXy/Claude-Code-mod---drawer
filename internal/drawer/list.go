@@ -34,6 +34,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sureffi/drawer/internal/grid"
+	"github.com/sureffi/drawer/internal/theme"
 )
 
 // rail is a level's step: two columns of air, the same step Claude Code's
@@ -58,6 +59,23 @@ var listFence = regexp.MustCompile("^[ \t]*(`{3,}|~{3,})")
 // the terminal's own text.
 type inks struct {
 	rail, marker, code string
+}
+
+// listInks is the list's paint from a theme file, or Claude Code's own
+// where there is none: the subtle hairline, the terminal's text for the
+// marker, the suggestion colour for code.
+func listInks(th *theme.Theme) inks {
+	ink := inks{rail: theme.Subtle(), code: "suggestion"}
+	if th != nil {
+		if c := th.Rail(); c != "" {
+			ink.rail = c
+		}
+		ink.marker = th.Marker()
+		if c := th.Code(); c != "" {
+			ink.code = c
+		}
+	}
+	return ink
 }
 
 // runList is the whole of the -list door. cols and indent are the
