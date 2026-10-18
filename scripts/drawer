@@ -79,12 +79,12 @@
 # through its parent, and its parent has to be claude.
 
 # release: rewritten by scripts/release.sh; the pins for this version's binaries.
-release=0.7.0
+release=0.8.0
 release_url=https://github.com/sureffi/drawer/releases/download
-sha_darwin_amd64=d07cd66fd3f26406cccc17eff73fda5b268bac09e3e3c9b9dbd8f084a26b1961
-sha_darwin_arm64=4b9a9311e7cd7cebec40e3b6d31c71bb56f6427c830853ec340bb4a7f365370a
-sha_linux_amd64=1c2606eb80363eb6746f9698b67f334fd20879fc0da7d23e7ec02e41a9761a7d
-sha_linux_arm64=95bbe91f005a34b010b1f2b73ede83358bfc39c1059a1eb054072d33d0085e59
+sha_darwin_amd64=81bd5270797c855aa8c8d23460a930a64dfe80b3fba8bd1dc8d91b837cb3fc67
+sha_darwin_arm64=4529212bdcc8c87a2615a60e68d03f63bbc17eea32bfc8acbd3a5aaf3773249a
+sha_linux_amd64=9ef77a736262548fd0df8472711de30a7db8d5cc986072c49cb1395bcb40715c
+sha_linux_arm64=1ec496c0565ac5cc0562a51d4a469a5737a106f391a56c9fd25dc25c6b850921
 # release end
 
 mode=$1
