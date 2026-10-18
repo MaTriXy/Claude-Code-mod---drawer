@@ -430,6 +430,18 @@ describe("the live turn: the display hook's drawing drawn again from the source 
     expect(await ui.find({ type: 'Text', text: /plain/ })).toBeDefined()
   })
 
+  test('is drawn when the stream closes the fence, at the last columns a render reported, and the render finds it drawn', async ($, on) => {
+    const asked = stand(on)
+    place(on)
+    const m = model(on)
+    await mount($, 'an earlier reply', true, 90)
+    await stream($, m, said)
+    await new Promise((done) => setTimeout(done, 50))
+    expect(asked).toEqual([{ src: 'digraph { a -> b }', cols: '90', indent: '0' }])
+    await mount($, drawn, true, 90)
+    expect(asked).toHaveLength(1)
+  })
+
   test('is matched before the last delta is shown, the prose short of the stream', async ($, on) => {
     const asked = stand(on)
     place(on)

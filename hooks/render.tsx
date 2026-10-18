@@ -527,7 +527,7 @@ async function liveOf($: EngineInterface) {
 const kept = new Map<string, Map<string, string>>()
 const keptMost = 4
 
-function keepText(turnId: string, step: number, block: number, text: string) {
+function keepText(turnId: string, step: number, block: number, text: string): string {
   let turn = kept.get(turnId)
   if (turn === undefined) {
     turn = new Map()
@@ -536,7 +536,33 @@ function keepText(turnId: string, step: number, block: number, text: string) {
     if (kept.size > keptMost && oldest !== undefined) kept.delete(oldest)
   }
   const key = `${step}\u0000${block}`
-  turn.set(key, (turn.get(key) ?? '') + text)
+  const whole = (turn.get(key) ?? '') + text
+  turn.set(key, whole)
+  return whole
+}
+
+// ends trims the blank lines at either end of a block, which are Claude
+// Code's to trim.
+const ends = (t: string) => t.replace(/^(?:[ \t]*\n)+/, '').replace(/(?:\n[ \t]*)+$/, '')
+
+// The picture of a fence is drawn as soon as the stream closes the fence,
+// at the columns the last render reported, so the render that comes once
+// the message is complete finds it drawn (drawOnce) and does not wait on
+// the binary. Measured 2026-10-18, CC 2.1.302: a render that waited on its
+// first draw left the whole reply blank for two to four frames. warmed
+// counts the closed fences of each kept block already asked for.
+let lastColumns = 0
+const warmed = new Map<string, number>()
+
+async function warm($: EngineInterface, key: string, text: string) {
+  const fences = split(ends(text)).filter((p) => p.src !== undefined && p.closed)
+  const from = warmed.get(key) ?? 0
+  if (fences.length <= from || lastColumns <= 0) return
+  warmed.set(key, fences.length)
+  if (warmed.size > drawnMost) warmed.delete(warmed.keys().next().value ?? key)
+  const cols = lastColumns
+  const theme = String((await $.settings.read()).theme ?? '')
+  for (const p of fences.slice(from)) void drawOnce($, p.src ?? '', cols, p.indent ?? 0, theme, 'element', p.tag)
 }
 
 // restore cuts a block the display hook drew back into the stretches split
@@ -563,9 +589,7 @@ function restore(shown: string): Part[] | null {
 // The shown text may stop short of the source, its last line partway, as
 // the display hook's text stands before its last delta; a fence the reply
 // never closed may leave lines after the drawing, given back as prose.
-// Blank lines at either end are Claude Code's to trim.
 function drawingOf(source: string, shown: string): Part[] | null {
-  const ends = (t: string) => t.replace(/^(?:[ \t]*\n)+/, '').replace(/(?:\n[ \t]*)+$/, '')
   const theirs = split(ends(source))
   if (!theirs.some((p) => p.src !== undefined)) return null
   const lines = ends(shown).split('\n')
@@ -614,7 +638,8 @@ export const register: Register = (on) => {
     for await (const c of beneath) {
       if (keep && c.kind === 'text') {
         try {
-          keepText(e.turnId, e.index, c.index, c.text)
+          const whole = keepText(e.turnId, e.index, c.index, c.text)
+          if (/[`~]/.test(c.text)) warm($, `${e.turnId}\u0000${e.index}\u0000${c.index}`, whole).catch(() => {})
         } catch {
           // a turn not kept is a turn the hook's drawing stands for
         }
@@ -624,8 +649,14 @@ export const register: Register = (on) => {
     return await beneath.result
   })
 
+  on('ui.render', { component: 'UserMessage' }, async (_, e, next) => {
+    if (e.surface === 'terminal' && e.viewport) lastColumns = e.viewport.columns
+    return next(e)
+  })
+
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.surface !== 'terminal') return next(e)
+    if (e.viewport) lastColumns = e.viewport.columns
     const text = e.props.text
     if (!text.includes('```') && !text.includes('~~~') && !anyMarker.test(text)) return next(e)
     const parts = ((await liveOf($)) && restore(text)) || split(text)
