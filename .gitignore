@@ -1,6 +1,10 @@
 bin/
 dist/
-demo/out/
+demo/*/*
+!demo/*/take
+!demo/*/take.gif
+!demo/*/take.mp4
+!demo/*/last.png
 /drawer
 # written by claude --plugin-dir for the hooks module; .claude-plugin/types ignores itself
 /tsconfig.json

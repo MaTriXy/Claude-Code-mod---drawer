@@ -434,9 +434,9 @@ func (p *painter) y(v float64) float64 { return (p.box.y1 - v) * p.s }
 // objects paints the drawing in graphviz's own order: every cluster, then
 // the nodes and edges the way its emitter walks them — a node, then for
 // each edge leaving it the node at the far end and the edge itself.
-// Measured on demo/graph.dot, whose SVG runs client, lb, client->lb, api1,
-// lb->api1: painting every node and then every edge would lay an arrowhead
-// over the border it stops at.
+// Measured on cells_test.go's frameGraph, whose SVG runs client, lb,
+// client->lb, api1, lb->api1: painting every node and then every edge would
+// lay an arrowhead over the border it stops at.
 func (p *painter) objects(d *layout.Drawing) {
 	for i := range d.Objects {
 		if d.Objects[i].Nodes != nil {

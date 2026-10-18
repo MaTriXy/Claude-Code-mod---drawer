@@ -1,0 +1,20 @@
+# draws: the model draws while it thinks
+cols    110
+lines   46
+model   sonnet
+plugin  drawer@cyberware
+env     DRAWER_THEME=~/.dotfiles/drawer/deck.dot
+type    18
+trim    2
+hold    4
+fps     15
+status  on
+
+> I'm deciding between a queue and a cron job for sending invoices. Think it through, briefly: how does each one flow?
+wait final
+
+> Which one if sends have to retry?
+wait final
+
+> Show how one failed send moves through the queue version. Just the picture.
+wait final
