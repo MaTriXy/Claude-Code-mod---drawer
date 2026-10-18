@@ -471,9 +471,10 @@ func TestTheDoctorSaysWhoDrawsWhere(t *testing.T) {
 	}
 }
 
-// Run from a shell, the doctor's place is the shell's, and the README puts
-// the forcing in settings.json's env, which reaches claude and its hooks
-// and not the shell. The line says where it is set rather than "no".
+// Run from a shell, the doctor's place is the shell's, and
+// CLAUDE_CODE_FORCE_TERMINAL_IMAGES set for claude in settings.json's env
+// reaches claude and its hooks and not the shell. The line says where it
+// is set rather than "no".
 func TestTheDoctorFindsTheForcingInTheSettings(t *testing.T) {
 	dir := t.TempDir()
 	user, project := filepath.Join(dir, "settings.json"), filepath.Join(dir, "project.json")

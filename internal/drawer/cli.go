@@ -281,8 +281,8 @@ const forceKey = "CLAUDE_CODE_FORCE_TERMINAL_IMAGES"
 // the place says no, the settings that say yes. Run from a shell, the
 // doctor's place is the shell's, and settings.json's env reaches claude
 // and what claude starts — its hooks, its module's doors — and not the
-// shell, so a reader who set it the way the README says read "no" here
-// while every hook saw it set.
+// shell, so a reader who set it for claude in settings.json's env read
+// "no" here while every hook saw it set.
 func forcedLine(forced bool, inSettings string) string {
 	switch {
 	case forced:
